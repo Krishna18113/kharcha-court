@@ -1,0 +1,154 @@
+import { afterEach, expect, test, vi } from "vitest";
+import { POST } from "./route";
+
+function send(body: string | Uint8Array<ArrayBuffer>) {
+  return POST(
+    new Request("http://localhost/api/court", {
+      method: "POST",
+      body,
+      headers: {
+        "Content-Type":
+          typeof body === "string"
+            ? "application/json"
+            : "application/octet-stream",
+      },
+    }),
+  );
+}
+const submit = (text: string, id?: string) =>
+  send(JSON.stringify({ action: "submit", text, id }));
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  vi.useRealTimers();
+});
+const incomplete = {
+  restricted: false,
+  item: "shoes",
+  price: "",
+  owned: "",
+  why: "",
+  budget: "",
+  fits: "unknown",
+  first: "price",
+};
+function mockChat(data: object) {
+  vi.stubEnv("SARVAM_API_KEY", "offline");
+  const mock = vi.fn(async () =>
+    Response.json({
+      choices: [{ message: { content: JSON.stringify(data) } }],
+    }),
+  );
+  vi.stubGlobal("fetch", mock);
+  return mock;
+}
+
+test("invalid requests and restricted advice never call paid services", async () => {
+  const mock = mockChat({});
+  for (const response of [
+    await send("{"),
+    await submit("x".repeat(1001)),
+    await send(new Uint8Array(960002)),
+    await send(new Uint8Array(3)),
+  ])
+    expect(response.status).toBe(400);
+  expect(await (await submit("What loan should I get?")).json()).toEqual({
+    kind: "declined",
+    message: expect.any(String),
+  });
+  expect(mock).not.toHaveBeenCalled();
+});
+test("two rounds, no reuse, no score when evidence remains missing", async () => {
+  const mock = mockChat(incomplete);
+  const a = await (await submit("shoes")).json();
+  expect(a.round).toBe(1);
+  const b = await (await submit("unknown", a.id)).json();
+  expect(b.round).toBe(2);
+  expect((await submit("again", a.id)).status).toBe(409);
+  const result = await (await submit("still unknown", b.id)).json();
+  expect(result.decision).toBe("NOT_ENOUGH_PROOF");
+  expect(result.score).toBeUndefined();
+  expect(mock).toHaveBeenCalledTimes(3);
+});
+test("expire old cases", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  mockChat(incomplete);
+  const a = await (await submit("shoes")).json();
+  vi.setSystemTime(Date.now() + 901000);
+  expect((await submit("500", a.id)).status).toBe(409);
+});
+test("tight budget excludes BUY and speech failure preserves text", async () => {
+  const mock = mockChat({
+    ...incomplete,
+    price: "500",
+    owned: "none",
+    why: "work",
+    budget: "tight",
+    fits: "yes",
+  });
+  const extract = mock.getMockImplementation()!;
+  mock
+    .mockImplementationOnce(extract)
+    .mockImplementationOnce(async () =>
+      Response.json({
+        answers: {
+          decision: {
+            type: "choice",
+            choice: "WAIT",
+            probabilities: { WAIT: 0.8, DONT_BUY: 0.2 },
+          },
+        },
+      }),
+    )
+    .mockImplementationOnce(async () =>
+      Response.json({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                reason: "Budget tight.",
+                nextStep: "Wait.",
+                defence: "Needed for work.",
+                prosecution: "Little room.",
+              }),
+            },
+          },
+        ],
+      }),
+    )
+    .mockImplementationOnce(async () => new Response(null, { status: 503 }));
+  const result = await (await submit("shoes 500 none work tight")).json();
+  expect(result).toMatchObject({
+    decision: "WAIT",
+    score: 80,
+    costPaise: 50000,
+  });
+  expect(
+    (await send(JSON.stringify({ action: "speak", id: result.id, index: 0 })))
+      .status,
+  ).toBe(502);
+  expect((await submit("again", result.id)).status).toBe(409);
+});
+
+test("price never becomes a budget or a balance in the explanation", async () => {
+  const { explain } = await import("./sarvam");
+  const mock = mockChat({
+    defence: "You need shoes.",
+    prosecution: "Your budget is exactly 8000.",
+    reason: "Work starts tomorrow.",
+    nextStep: "Buy shoes.",
+  });
+  await expect(
+    explain(
+      {
+        item: "shoes",
+        price: "8000",
+        budget: "I can comfortably afford them",
+        owned: "none",
+        why: "work tomorrow",
+      },
+      "BUY",
+    ),
+  ).rejects.toThrow("Invalid explanation");
+  expect(JSON.stringify(mock.mock.calls)).not.toContain("8000");
+});
