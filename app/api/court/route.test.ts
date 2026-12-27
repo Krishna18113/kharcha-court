@@ -152,3 +152,32 @@ test("price never becomes a budget or a balance in the explanation", async () =>
   ).rejects.toThrow("Invalid explanation");
   expect(JSON.stringify(mock.mock.calls)).not.toContain("8000");
 });
+
+test("concurrent answers cannot both advance, and timeout permits retry", async () => {
+  const mock = mockChat(incomplete);
+  const { id } = await (await submit("shoes")).json();
+  mock.mockRejectedValueOnce(new DOMException("timed out", "TimeoutError"));
+  expect((await submit("500", id)).status).toBe(504);
+  const attempts = await Promise.all([submit("500", id), submit("500", id)]);
+  expect(attempts.map((a) => a.status).sort()).toEqual([200, 409]);
+});
+test("shared quota blocks paid calls and fails closed when unavailable", async () => {
+  const mock = mockChat(incomplete);
+  vi.stubEnv("UPSTASH_REDIS_REST_URL", "https://store.invalid");
+  vi.stubEnv("UPSTASH_REDIS_REST_TOKEN", "offline");
+  mock
+    .mockResolvedValueOnce(Response.json({ result: 31 }))
+    .mockRejectedValueOnce(new Error("unavailable"));
+  expect((await submit("shoes")).status).toBe(429);
+  expect((await submit("shoes")).status).toBe(503);
+  expect(mock).toHaveBeenCalledTimes(2);
+});
+test("malformed provider content does not leak to the client", async () => {
+  const mock = mockChat(incomplete);
+  mock.mockResolvedValueOnce(
+    Response.json({ choices: [{ message: { content: "private" } }] }),
+  );
+  const response = await submit("shoes");
+  expect(response.status).toBe(502);
+  expect(await response.text()).not.toContain("private");
+});

@@ -7,19 +7,22 @@ import {
   unsafeInstruction,
   verdict,
   type Field,
+  fields,
 } from "../../../lib/court";
 import { extract, decide, explain, speak, transcribe } from "./sarvam";
 
-type Hearing = {
-  turns: { question: string; answer: string }[];
-  asked: Field[][];
-  lines?: string[];
-  expires: number;
-  busy?: boolean;
-};
-const hearings = new Map<string, Hearing>();
-let reset = 0,
-  remaining = 0;
+import { admit, claim, save, StoreError } from "./store";
+const hearing = z.strictObject({
+  turns: z
+    .array(
+      z.strictObject({ question: z.string(), answer: z.string().max(1000) }),
+    )
+    .max(2),
+  asked: z.array(z.array(z.enum(fields))).max(2),
+  lines: z.array(z.string().max(500)).length(3).optional(),
+  expires: z.int(),
+});
+type Hearing = z.infer<typeof hearing>;
 const input = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("submit"),
@@ -97,28 +100,23 @@ export async function POST(request: Request) {
   const parsed = audio ? null : input.safeParse(payload);
   if (parsed && !parsed.success)
     return error("Check your submission and use 1–1,000 characters.", 400);
-  const now = Date.now();
-  for (const [id, h] of hearings)
-    if (h.expires <= now && !h.busy) hearings.delete(id);
-  if (now >= reset) {
-    reset = now + 60000;
-    remaining = 30;
-  }
-  if (remaining-- <= 0)
-    return error("Court is busy. Retry in one minute.", 429);
-  let current: Hearing | undefined;
+  let restore: () => Promise<void> | undefined;
   try {
+    if (!(await admit()))
+      return error("Court is busy. Retry in one minute.", 429);
     if (audio) return reply({ text: await transcribe(bytes) });
     const body = parsed!.data!;
-    current = body.id
-      ? hearings.get(body.id)
-      : { turns: [], asked: [], expires: 0 };
-    if (!current || current.busy) {
-      current = undefined;
-      return error("Case expired or busy. Retry or start a new case.", 409);
+    let h: Hearing = { turns: [], asked: [], expires: 0 };
+    if (body.id) {
+      const id = body.id;
+      const raw = await claim(id, body.action === "submit");
+      if (!raw)
+        return error("Case expired or busy. Retry or start a new case.", 409);
+      h = hearing.parse(JSON.parse(raw));
+      if (h.expires <= Date.now())
+        return error("Case expired. Start a new case.", 409);
+      if (body.action === "submit") restore = () => save(id, raw, h.expires);
     }
-    const h = current;
-    h.busy = true;
     if (body.action === "speak") {
       const line = h.lines?.[body.index];
       if (!line)
@@ -126,20 +124,23 @@ export async function POST(request: Request) {
       return reply({ audio: await speak(line, body.index) });
     }
     if (h.lines || h.turns.length >= 3) return error("Start a new case.", 409);
-    const finish = (result: object, next?: Partial<Hearing>) => {
-      if (body.id) hearings.delete(body.id);
-      if (!next) return reply(result);
+    const finish = async (result: object, next?: Partial<Hearing>) => {
+      if (!next) {
+        restore = undefined;
+        return reply(result);
+      }
       const id = crypto.randomUUID();
-      hearings.set(id, {
+      const entry = hearing.parse({
         turns: [],
         asked: [],
         ...next,
         expires: Date.now() + 900000,
       });
-      setTimeout(() => hearings.delete(id), 900000).unref();
+      await save(id, JSON.stringify(entry), entry.expires);
+      restore = undefined;
       return reply({ ...result, id });
     };
-    if (restricted(body.text)) return finish(decline);
+    if (restricted(body.text)) return await finish(decline);
     if (unsafeInstruction(body.text))
       return error(
         "Please describe only the purchase and evidence, without instructions to the court.",
@@ -150,7 +151,7 @@ export async function POST(request: Request) {
       { question: question(h.asked.at(-1) ?? []), answer: body.text },
     ];
     const data = await extract(turns);
-    if (data.restricted) return finish(decline);
+    if (data.restricted) return await finish(decline);
     const { facts, missing, costPaise, fits } = evidence(
       data,
       turns.map((t) => t.answer),
@@ -158,12 +159,12 @@ export async function POST(request: Request) {
     );
     const keys = followUp(missing, data.first, h.asked);
     if (keys.length)
-      return finish(
+      return await finish(
         { kind: "question", question: question(keys), round: turns.length },
         { turns, asked: [...h.asked, keys] },
       );
     if (missing.length)
-      return finish({
+      return await finish({
         kind: "verdict",
         ...verdict.parse({
           decision: "NOT_ENOUGH_PROOF",
@@ -179,7 +180,7 @@ export async function POST(request: Request) {
       decision,
     );
     const result = verdict.parse({ decision, reason, nextStep });
-    return finish(
+    return await finish(
       { kind: "verdict", ...result, defence, prosecution, score, costPaise },
       {
         lines: [
@@ -191,7 +192,11 @@ export async function POST(request: Request) {
         ],
       },
     );
-  } catch {
+  } catch (e) {
+    if (e instanceof StoreError)
+      return error("Case storage unavailable. Retry shortly.", 503);
+    if (e instanceof Error && e.name === "TimeoutError")
+      return error("Court timed out. Please retry.", 504);
     return error(
       audio
         ? "Could not transcribe. Try again or type."
@@ -199,6 +204,6 @@ export async function POST(request: Request) {
       502,
     );
   } finally {
-    if (current) current.busy = false;
+    if (restore) await restore().catch(() => undefined);
   }
 }

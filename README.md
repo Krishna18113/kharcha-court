@@ -19,7 +19,13 @@ Send POST requests to /api/court. All responses are JSON.
 - For transcription send application/octet-stream with mono 16 kHz signed 16-bit little-endian PCM, up to 960,000 bytes (30 seconds). See app/record.ts. The text field contains the editable transcript.
 - Display error on non-2xx responses. Retry provider failures, start over for expired IDs and wait a minute on 429.
 
-The server holds active turns or playback lines for 15 minutes in memory. Browser audio is transient. No saved history yet. A single process shares a 30-request/minute cap across actions and users. Before scaling, move the limiter and expiring case state to a shared store with atomic updates. A restart loses open cases. Model extraction and explanations can make mistakes.
+## State and privacy
+
+The default local server shares 30 requests per minute across all actions in one process. Cases expire after 15 minutes. For multiple instances set server-only UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN on all instances pointing to one dedicated Upstash Redis database. Set COURT_REQUIRE_SHARED=1 to fail closed if missing (automatic on Vercel). The store receives temporary text turns or playback lines and an anonymous quota counter. It needs EVAL, INCR, EXPIRE, SET, GET and GETDEL. Check retention and provider logging before public access. Audio stays transient. A crashed worker can lose a claimed turn. Start a new case if it expires.
+
+## Personal outcomes for the UI
+
+Call `recordOutcome({id, costPaise, status:"undecided"})` from lib/outcomes.ts once for a new scored Personal verdict. Use the final verdict id, never a follow-up id. On return, find undecided cases in `readOutcomes()` and ask what happened. Call recordOutcome with the same id and cost and status "skipped", "bought" or "undecided" after an explicit answer. It returns rows and savingsPaise. Use `savingsPaise(rows)` to recompute. Call only in browser events or effects. Tell users the records live in this browser's localStorage. Catch storage errors and show that saving failed. No transcript, account or audio is needed.
 
 ## Local checks
 
