@@ -35,7 +35,12 @@ function load() {
     total: savingsPaise(rows),
   };
 }
+export function nextPending(pending: Outcome[], deferred: ReadonlySet<string>) {
+  return pending.find((entry) => !deferred.has(entry.id));
+}
+
 export function FollowUp({ t }: { t: Text }) {
+  const [deferred, setDeferred] = useState(new Set<string>());
   const [state, setState] = useState<ReturnType<typeof load>>();
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -51,18 +56,15 @@ export function FollowUp({ t }: { t: Text }) {
     window.addEventListener("storage", refresh);
     return () => window.removeEventListener("storage", refresh);
   }, []);
-  const row = state?.pending[0];
+  const row = state && nextPending(state.pending, deferred);
   function answer(status: Outcome["status"]) {
     if (!row) return;
     try {
       const existing = readOutcomes().find((r) => r.id === row.id);
-      if (existing?.status === "undecided")
+      if (status === "undecided") setDeferred(new Set(deferred).add(row.id));
+      else if (existing?.status === "undecided")
         recordOutcome({ ...existing, status });
-      const next = load();
-      setState({
-        ...next,
-        pending: next.pending.filter((r) => r.id !== row.id),
-      });
+      setState(load());
     } catch {
       setFailed(true);
     }
