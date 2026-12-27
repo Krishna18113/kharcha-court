@@ -1,25 +1,48 @@
 ﻿"use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { FollowUp, remember } from "./components/FollowUp";
 import { Bench, Portrait } from "./components/Bench";
 import { Share } from "./components/Share";
 import "./globals.css";
 import { record } from "./record";
 
-const labels = {
-  BUY: "Buy",
-  WAIT: "Wait",
-  DONT_BUY: "Don't buy",
-  NOT_ENOUGH_PROOF: "Not enough proof",
+import {
+  languages,
+  translator,
+  months,
+  money,
+  type Mode,
+  type Key,
+} from "./components/strings";
+import { languageSchema, type Language } from "../lib/language";
+const errors: Record<number, Key> = {
+  400: "bad",
+  409: "expired",
+  415: "format",
+  429: "limit",
+  502: "provider",
+  503: "server",
+  504: "timeout",
 };
+class CourtError extends Error {
+  constructor(public status: number) {
+    super();
+  }
+}
 type Result = {
   kind: "question" | "declined" | "verdict";
   id?: string;
   question?: string;
   round?: number;
   message?: string;
-  decision?: keyof typeof labels;
+  decision?: "BUY" | "WAIT" | "DONT_BUY" | "NOT_ENOUGH_PROOF";
+  label?: string;
+  cashPaise?: number | null;
+  monthlyProfitPaise?: number | null;
+  paybackMonths?: number | null;
+  paybackStatus?: string;
+  paybackNote?: string | null;
   reason?: string;
   nextStep?: string;
   defence?: string;
@@ -36,16 +59,46 @@ async function send(data: object) {
     },
     body: raw ? data : JSON.stringify(data),
   });
-  const body = await response.json();
-  if (!response.ok) throw Error(body.error);
-  return body;
+  if (!response.ok) throw new CourtError(response.status);
+  return response.json();
 }
 
+const subscribe = () => () => {};
+function preference(): Language {
+  try {
+    return languageSchema
+      .catch("en-IN")
+      .parse(localStorage.getItem("kharcha:language"));
+  } catch {
+    return "en-IN";
+  }
+}
 export default function Home() {
-  const [started,setStarted]=useState(false);
-  const [evidence,setEvidence]=useState<string[]>([]);
-  const [seconds,setSeconds]=useState(0);
-  const [speaker,setSpeaker]=useState(-1);
+  const [mode, setMode] = useState<Mode>("personal");
+  const initial = useSyncExternalStore(
+    subscribe,
+    preference,
+    () => "en-IN" as const,
+  );
+  const [choice, setLang] = useState<Language>();
+  const lang = choice ?? initial;
+  const [storageFailed, setStorageFailed] = useState(false);
+  const [retry, setRetry] = useState(false);
+  const [heard, setHeard] = useState(false);
+  const t = translator(lang);
+  const business = mode === "business";
+  function failure(e: unknown, fallback: Key = "network") {
+    return t(
+      e instanceof CourtError ? (errors[e.status] ?? "provider") : fallback,
+    );
+  }
+  useEffect(() => {
+    document.documentElement.lang = lang;
+  }, [lang]);
+  const [started, setStarted] = useState(false);
+  const [evidence, setEvidence] = useState<string[]>([]);
+  const [seconds, setSeconds] = useState(0);
+  const [speaker, setSpeaker] = useState(-1);
   const [draft, setDraft] = useState("");
   const [result, setResult] = useState<Result>();
   const [busy, setBusy] = useState("");
@@ -67,42 +120,58 @@ export default function Home() {
   }, []);
 
   async function submit() {
-    setBusy("Reviewing evidence…");
+    setRetry(false);
+    setBusy(t("review"));
     setError("");
     try {
       const next: Result = await send({
         action: "submit",
         text: draft,
-        id: result?.id,
+        ...(result?.kind === "question"
+          ? { id: result.id }
+          : { mode, language: lang }),
       });
-      setEvidence(old=>[...old,draft]);
+      setEvidence((old) => [...old, draft]);
       setResult(next);
-      if(next.kind==="verdict" && next.id && next.costPaise){
-        try { remember(next.id,next.costPaise); }
-        catch { setError("Browser storage unavailable. This case will not be remembered."); }
+      window.scrollTo(0, 0);
+      if (
+        !business &&
+        next.score !== undefined &&
+        next.decision !== "NOT_ENOUGH_PROOF" &&
+        next.kind === "verdict" &&
+        next.id &&
+        next.costPaise
+      ) {
+        try {
+          remember(next.id, next.costPaise);
+        } catch {
+          setStorageFailed(true);
+        }
       }
       setDraft("");
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Retry your submission.");
+      setError(failure(e));
+      setRetry(true);
     } finally {
       setBusy("");
     }
   }
 
   async function start() {
-    setBusy("Opening microphone…");
+    setRetry(false);
+    setBusy(t("opening"));
     setError("");
     try {
       const finish = await record(async (audio) => {
         stop.current = undefined;
         if (!alive.current) return;
-        setBusy("Transcribing…");
+        setBusy(t("transcribing"));
         try {
           if (!audio) throw Error();
           const response = await send(audio);
           setDraft(response.text);
-        } catch {
-          setError("Could not transcribe. Record again or type your answer.");
+        } catch (e) {
+          setError(failure(e, "voiceFail"));
         } finally {
           setBusy("");
         }
@@ -113,9 +182,9 @@ export default function Home() {
       }
       stop.current = finish;
       setSeconds(0);
-      setBusy("Recording…");
+      setBusy("recording");
     } catch {
-      setError("Microphone unavailable. Allow access or type instead.");
+      setError(t("micFail"));
       setBusy("");
     }
   }
@@ -129,6 +198,7 @@ export default function Home() {
   }
   async function play(index = 0, token = ++sequence.current) {
     setPlaying(true);
+    setHeard(true);
     setError("");
     try {
       const audio =
@@ -141,98 +211,320 @@ export default function Home() {
       clip.onended = () => {
         if (!alive.current || token !== sequence.current) return;
         if (index === 2) silence();
-        else { setSpeaker(-1); void play(index + 1, token); }
+        else {
+          setSpeaker(-1);
+          void play(index + 1, token);
+        }
       };
       clip.onerror = () => {
         if (alive.current && token === sequence.current) {
           silence();
-          setError("Playback failed. Retry or read the verdict.");
+          setError(t("playFail"));
         }
       };
-      clip.onplaying=()=>{if(token===sequence.current) setSpeaker(index)};
+      clip.onplaying = () => {
+        if (token === sequence.current) setSpeaker(index);
+      };
       await clip.play();
-    } catch {
+    } catch (e) {
       if (alive.current && token === sequence.current) {
         silence();
-        setError("Speech unavailable. Retry or read the verdict.");
+        setError(failure(e, "playFail"));
       }
     }
   }
 
+  const recording = busy === "recording";
+  useEffect(() => {
+    if (!recording) return;
+    const timer = setInterval(
+      () => setSeconds((s) => Math.min(30, s + 1)),
+      1000,
+    );
+    return () => clearInterval(timer);
+  }, [recording]);
 
-  const recording=busy==="Recording…";
-  useEffect(()=>{
-    if(!recording) return;
-    const timer=setInterval(()=>setSeconds(s=>Math.min(30,s+1)),1000);
-    return ()=>clearInterval(timer);
-  },[recording]);
-
-  function reset(home=false){
+  function reset(home = false) {
     silence();
-    cache.current=[];
+    cache.current = [];
+    setRetry(false);
+    setHeard(false);
     setStarted(!home);
+    window.scrollTo(0, 0);
     setResult(undefined);
     setEvidence([]);
     setDraft("");
     setError("");
   }
-  const roles=["Defence","Prosecution","Judge"];
-  return <>
-    <header className="flex items-center justify-between">
-      <button className="brand" disabled={!!busy} onClick={()=>reset(true)}>⚖︎ Kharcha Court</button>
-      <small>PERSONAL COURT</small>
-    </header>
-    {!started ? <main className="landing">
-      <Bench/>
-      <section>
-        <FollowUp/>
-        <small>✦ &nbsp; THE COURT IS IN SESSION</small>
-        <h1>Before you <em>spend,</em><br/>take it to court.</h1>
-        <p>Tell us what you’re eyeing. Two AI lawyers argue both sides, and the judge gives you a verdict.</p>
-        <button className="primary" onClick={()=>setStarted(true)}>Start a case &nbsp; →</button>
-        <div className="note">Speak or type in English or Hinglish</div>
-      </section>
-    </main> : <main className="case">
-      <div className="flex items-center justify-between">
-        <small>ENGLISH / HINGLISH</small>
-        {result && <button disabled={!!busy} onClick={()=>reset()}>New case</button>}
-      </div>
-      {!!evidence.length && <details><summary>Submitted evidence ({evidence.length})</summary>
-        {evidence.map((text,i)=><p key={i}>{text}</p>)}</details>}
-      {(!result || result.kind==="question") && <>
-        {result && <div className="row"><Portrait role={2}/>Judge · Follow-up {result.round} of 2</div>}
-        <h2><label htmlFor="draft">{result?.question || "What are you thinking of buying?"}</label></h2>
-        {!result && <p>Include the price, what you already own, why now and how it fits this month’s budget.</p>}
-        <button className="mic" disabled={!recording && (!!busy || !!draft)} onClick={recording?()=>stop.current?.():start}>
-          {recording ? "■ Stop · "+seconds+" / 30s" : <><svg width="22" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0014 0v-2M12 19v4"/></svg>Record · 30s max</>}
+  const roles = [t("defence"), t("prosecution"), t("judge")];
+  const period =
+    result?.paybackStatus === "available"
+      ? months(result.paybackMonths, t)
+      : "";
+  function changeLanguage(next: Language) {
+    if (started && (result || draft) && !window.confirm(t("change"))) return;
+    reset(!started);
+    setLang(next);
+    try {
+      localStorage.setItem("kharcha:language", next);
+    } catch {
+      setStorageFailed(true);
+    }
+  }
+  const canSubmit = !busy && !!draft.trim() && draft.length <= 1000;
+  return (
+    <div lang={lang} className={business ? "business" : "personal"}>
+      <header className="flex items-center justify-between">
+        <button className="brand" disabled={!!busy} onClick={() => reset(true)}>
+          ⚖︎ Kharcha Court
         </button>
-        <textarea id="draft" rows={4} placeholder="Type here or edit your transcript…" value={draft} disabled={!!busy} maxLength={1000} onChange={e=>setDraft(e.target.value)}/>
-        <div className="flex items-center justify-between">
-          <button disabled={!!busy || !draft} onClick={()=>setDraft("")}>Clear draft</button>
-          <span>{draft.length}/1000</span>
-        </div>
-        {!result && !draft && <div>Try {["Shoes for ₹8,000","A phone for ₹25,000"].map(x=><button disabled={!!busy} key={x} onClick={()=>setDraft(x+". ")}>{x}</button>)}</div>}
-        <button className="primary" disabled={!!busy || !draft.trim() || draft.length>1000} onClick={submit}>Submit evidence →</button>
-        <p className="note">Sarvam AI processes recordings and submitted text. Check your transcript and price before sending. Audio isn’t saved. Cases expire after 15 minutes. Replies are in English. Browser localStorage keeps only the latest scored case ID, price and outcome for your next visit.</p>
-      </>}
-      {result?.message && <p>{result.message}</p>}
-      {result?.decision && <>
-        {result.defence && <>
-          <h2>The hearing</h2>
-          {[result.defence,result.prosecution].map((line,i)=><div key={i} className={"row "+(speaker===i?"active":"")}>
-            <Portrait role={i}/><div><small>{roles[i]}</small><p>{line}</p></div></div>)}
-          <button disabled={muted} onClick={()=>playing?silence():play()}>{playing?"Stop hearing":"Play / replay hearing"}</button>
-          <button onClick={()=>{silence();setMuted(!muted)}}>{muted?"Unmute":"Mute"}</button>
-        </>}
-        <div className={"row "+(speaker===2?"active":"")}><Portrait role={2}/>
-          <div><small>THE VERDICT</small><h2 className="stamp">{labels[result.decision]}</h2></div>
-        </div>
-        <p>{result.reason}</p><p><strong>Next step</strong> · {result.nextStep}</p>
-        {result.score!==undefined && <p>Court score {result.score}/100 · Prism assesses this option. The score doesn’t predict the future.</p>}
-        <Share decision={labels[result.decision]} reason={result.reason || ""} score={result.score}/>
-      </>}
-      <p role="status">{recording?"Recording…":busy || (playing?(speaker<0?"Loading speech…":roles[speaker]+" speaking"):"")}</p>
-      <p role="alert">{error}</p>
-    </main>}
-  </>
+        <select
+          aria-label={t("language")}
+          value={lang}
+          disabled={!!busy}
+          onChange={(e) => changeLanguage(languageSchema.parse(e.target.value))}
+        >
+          {Object.entries(languages).map(([value, name]) => (
+            <option key={value} value={value}>
+              {name}
+            </option>
+          ))}
+        </select>
+      </header>
+      {storageFailed && (
+        <p className="warning" role="alert">
+          {t("storeFail")}
+        </p>
+      )}
+      {!started ? (
+        <main className="landing">
+          <Bench />
+          <section>
+            <FollowUp t={t} />
+            <h1>
+              {t("title")}
+              <br />
+              <em>{t("tag")}</em>
+            </h1>
+            <p>{t("intro")}</p>
+            <div className="modes">
+              {(["personal", "business"] as const).map((m) => (
+                <button
+                  key={m}
+                  aria-pressed={mode === m}
+                  onClick={() => setMode(m)}
+                >
+                  <strong>{t(m)}</strong>
+                  <span>{t(m === "personal" ? "personalQ" : "businessQ")}</span>
+                </button>
+              ))}
+            </div>
+            <button
+              className="primary"
+              onClick={() => {
+                setLang(lang);
+                setStarted(true);
+              }}
+            >
+              {t("start")} &nbsp; →
+            </button>
+          </section>
+        </main>
+      ) : (
+        <main className="case">
+          <div className="flex items-center justify-between">
+            <small>{t(mode)}</small>
+            <button disabled={!!busy} onClick={() => reset(true)}>
+              ← {t("home")}
+            </button>
+          </div>
+          {!!evidence.length && (
+            <details>
+              <summary>
+                {t("evidence")} ({evidence.length})
+              </summary>
+              {evidence.map((text, i) => (
+                <p key={i}>{text}</p>
+              ))}
+            </details>
+          )}
+          {(!result || result.kind === "question") && (
+            <>
+              {result && (
+                <div className="row">
+                  <Portrait role={2} />
+                  {t("judge")} · {t("round")} {result.round}/2
+                </div>
+              )}
+              <h2 aria-live="polite">
+                <label htmlFor="draft">
+                  {result?.question || t(business ? "shop" : "ask")}
+                </label>
+              </h2>
+              {!result && <p>{t(business ? "shopHelp" : "help")}</p>}
+              <button
+                className={"mic " + (recording ? "listening" : "")}
+                disabled={!recording && (!!busy || !!draft)}
+                onClick={recording ? () => stop.current?.() : start}
+              >
+                {recording ? (
+                  "■ " + t("stop") + " · " + seconds + " / 30"
+                ) : (
+                  <>
+                    <svg
+                      width="22"
+                      height="24"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      aria-hidden="true"
+                    >
+                      <rect x="9" y="2" width="6" height="13" rx="3" />
+                      <path d="M5 10v2a7 7 0 0014 0v-2M12 19v4" />
+                    </svg>
+                    {t("record")}
+                  </>
+                )}
+              </button>
+              <textarea
+                id="draft"
+                rows={4}
+                placeholder={t("draft")}
+                value={draft}
+                disabled={!!busy}
+                maxLength={1000}
+                onChange={(e) => setDraft(e.target.value)}
+              />
+              <div className="flex items-center justify-between">
+                {!result && !draft ? (
+                  <button
+                    disabled={!!busy}
+                    onClick={() =>
+                      setDraft(t(business ? "equipment" : "example"))
+                    }
+                  >
+                    {t("try")}
+                  </button>
+                ) : (
+                  <button
+                    disabled={!!busy || !draft}
+                    onClick={() => setDraft("")}
+                  >
+                    {t("clear")}
+                  </button>
+                )}
+                <span>{draft.length}/1000</span>
+              </div>
+              <button
+                className="primary"
+                disabled={!canSubmit}
+                onClick={submit}
+              >
+                {t(retry ? "retry" : "submit")} →
+              </button>
+              <p className="note">
+                {t("privacy")} {t("storage")}
+              </p>
+            </>
+          )}
+          {result?.message && <p role="status">{result.message}</p>}
+          {result?.decision && (
+            <>
+              {result.defence && (
+                <>
+                  <h2>{t("hearing")}</h2>
+                  {[result.defence, result.prosecution].map((line, i) => (
+                    <div
+                      key={i}
+                      className={"row " + (speaker === i ? "active" : "")}
+                    >
+                      <Portrait role={i} />
+                      <div>
+                        <small>{roles[i]}</small>
+                        <p>{line}</p>
+                      </div>
+                    </div>
+                  ))}
+                  <button
+                    disabled={muted}
+                    onClick={() => (playing ? silence() : play())}
+                  >
+                    {t(playing ? "stop" : heard ? "replay" : "play")}
+                  </button>
+                  <button
+                    aria-pressed={muted}
+                    onClick={() => {
+                      silence();
+                      setMuted(!muted);
+                    }}
+                  >
+                    {t(muted ? "unmute" : "mute")}
+                  </button>
+                </>
+              )}
+              <section className="ruling" aria-live="polite">
+                <div className={"row " + (speaker === 2 ? "active" : "")}>
+                  <Portrait role={2} />
+                  <div>
+                    <small>{t("verdict")}</small>
+                    <h2 className="stamp">{result.label}</h2>
+                  </div>
+                </div>
+                <p>{result.reason}</p>
+                <p>
+                  <strong>{t("next")}</strong> · {result.nextStep}
+                </p>
+                {business && (
+                  <dl>
+                    <dt>{t("cost")}</dt>
+                    <dd>{money(result.costPaise)}</dd>
+                    <dt>{t("profit")}</dt>
+                    <dd>{money(result.monthlyProfitPaise)}</dd>
+                    <dt>{t("cash")}</dt>
+                    <dd>{money(result.cashPaise)}</dd>
+                    <dt>{t("payback")}</dt>
+                    <dd>{period || result.paybackNote || "—"}</dd>
+                  </dl>
+                )}
+                {result.score !== undefined && (
+                  <p>
+                    <strong>
+                      {t("score")} {result.score}/100
+                    </strong>{" "}
+                    · {t("assessment")}
+                  </p>
+                )}
+              </section>
+              <Share
+                t={t}
+                mode={mode}
+                label={result.label}
+                reason={result.reason}
+                cost={result.costPaise}
+                score={result.score}
+                period={period}
+              />
+            </>
+          )}
+          <p role="status">
+            {recording
+              ? t("recording")
+              : busy ||
+                (playing ? (speaker < 0 ? t("loading") : roles[speaker]) : "")}
+          </p>
+          <p role="alert">{error}</p>
+          {result && (
+            <button
+              className="primary"
+              disabled={!!busy}
+              onClick={() => reset()}
+            >
+              {t("new")} →
+            </button>
+          )}
+        </main>
+      )}
+    </div>
+  );
 }
