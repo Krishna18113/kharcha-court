@@ -152,3 +152,123 @@ test("price never becomes a budget or a balance in the explanation", async () =>
   ).rejects.toThrow("Invalid explanation");
   expect(JSON.stringify(mock.mock.calls)).not.toContain("8000");
 });
+
+test("concurrent answers cannot both advance, and timeout permits retry", async () => {
+  const mock = mockChat(incomplete);
+  const { id } = await (await submit("shoes")).json();
+  mock.mockRejectedValueOnce(new DOMException("timed out", "TimeoutError"));
+  expect((await submit("500", id)).status).toBe(504);
+  const attempts = await Promise.all([submit("500", id), submit("500", id)]);
+  expect(attempts.map((a) => a.status).sort()).toEqual([200, 409]);
+});
+test("shared quota blocks paid calls and fails closed when unavailable", async () => {
+  const mock = mockChat(incomplete);
+  vi.stubEnv("UPSTASH_REDIS_REST_URL", "https://store.invalid");
+  vi.stubEnv("UPSTASH_REDIS_REST_TOKEN", "offline");
+  mock
+    .mockResolvedValueOnce(Response.json({ result: 31 }))
+    .mockRejectedValueOnce(new Error("unavailable"));
+  expect((await submit("shoes")).status).toBe(429);
+  expect((await submit("shoes")).status).toBe(503);
+  expect(mock).toHaveBeenCalledTimes(2);
+});
+test("malformed provider content does not leak to the client", async () => {
+  const mock = mockChat(incomplete);
+  mock.mockResolvedValueOnce(
+    Response.json({ choices: [{ message: { content: "private" } }] }),
+  );
+  const response = await submit("shoes");
+  expect(response.status).toBe(502);
+  expect(await response.text()).not.toContain("private");
+});
+
+test("Business verdict includes computed payback without Personal fields", async () => {
+  const mock = mockChat({
+    item: "freezer",
+    price: "40000",
+    profit: "5000",
+    cash: "50000",
+    first: "item",
+    restricted: false,
+  });
+  mock
+    .mockImplementationOnce(mock.getMockImplementation()!)
+    .mockResolvedValueOnce(
+      Response.json({
+        answers: {
+          decision: {
+            type: "choice",
+            choice: "BUY",
+            probabilities: { BUY: 0.8, WAIT: 0.1, DONT_BUY: 0.1 },
+          },
+        },
+      }),
+    )
+    .mockResolvedValueOnce(
+      Response.json({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                defence: "Cash covers it.",
+                prosecution: "Is profit realistic?",
+                reason: "Expected profit is positive.",
+                nextStep: "Verify the estimate.",
+              }),
+            },
+          },
+        ],
+      }),
+    );
+  const response = await send(
+    JSON.stringify({
+      action: "submit",
+      mode: "business",
+      text: "freezer 40000. extra monthly profit 5000. cash 50000.",
+    }),
+  );
+  expect(await response.json()).toMatchObject({
+    decision: "BUY",
+    paybackMonths: 8,
+    score: 80,
+  });
+});
+
+test.each([
+  ["hi-IN", "कीमत", "नहीं"],
+  ["te-IN", "ధర", "లేదు"],
+])(
+  "preserve %s through questions and no-proof verdict",
+  async (language, price, label) => {
+    mockChat(incomplete);
+    const a = await (
+      await send(JSON.stringify({ action: "submit", text: "shoes", language }))
+    ).json();
+    expect(a.question).toContain(price);
+    const changed = await send(
+      JSON.stringify({
+        action: "submit",
+        text: "unknown",
+        language: "en-IN",
+        id: a.id,
+      }),
+    );
+    expect(changed.status).toBe(400);
+    const b = await (await submit("unknown", a.id)).json();
+    const result = await (await submit("unknown", b.id)).json();
+    expect(result.label).toContain(label);
+    expect(result.score).toBeUndefined();
+  },
+);
+test("invented feature instead of supplied sale is rejected", async () => {
+  const { explain } = await import("./sarvam");
+  mockChat({
+    defence: "The shoes give you support.",
+    prosecution: "You own two pairs.",
+    reason: "Budget is tight.",
+    nextStep: "Use what you own.",
+  });
+  await expect(explain({ item: "shoes", why: "sale" }, "WAIT")).rejects.toThrow(
+    "Missing sale evidence",
+  );
+});

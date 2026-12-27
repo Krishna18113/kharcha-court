@@ -4,7 +4,7 @@ Before you or your shop spends money, take it to court.
 
 ## Personal courtroom
 
-Set SARVAM_API_KEY in an ignored .env.local file or the server environment before running the app. Live submissions and playback spend Sarvam credits. Keep the key off the client. Type in English or Hinglish, or record on localhost or HTTPS. Review the transcript, including the price in rupees, before submitting. Responses are in English.
+Set SARVAM_API_KEY in an ignored .env.local file or the server environment before running the app. Live submissions and playback spend Sarvam credits. Keep the key off the client. Type in English or Hinglish, or record on localhost or HTTPS. Review the transcript, including the price in rupees, before submitting. The current UI requests English responses. The API also supports Hindi and Telugu.
 
 Try “I need shoes for ₹8000. I have no shoes. I start work tomorrow. They fit this month's budget comfortably.” Omit details to exercise up to two follow-up rounds. Playback is opt-in.
 
@@ -19,7 +19,13 @@ Send POST requests to /api/court. All responses are JSON.
 - For transcription send application/octet-stream with mono 16 kHz signed 16-bit little-endian PCM, up to 960,000 bytes (30 seconds). See app/record.ts. The text field contains the editable transcript.
 - Display error on non-2xx responses. Retry provider failures, start over for expired IDs and wait a minute on 429.
 
-The server holds active turns or playback lines for 15 minutes in memory. Browser audio is transient. No saved history yet. A single process shares a 30-request/minute cap across actions and users. Before scaling, move the limiter and expiring case state to a shared store with atomic updates. A restart loses open cases. Model extraction and explanations can make mistakes.
+## State and privacy
+
+The default local server shares 30 requests per minute across all actions in one process. Cases expire after 15 minutes. For multiple instances set server-only UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN on all instances pointing to one dedicated Upstash Redis database. Set COURT_REQUIRE_SHARED=1 to fail closed if missing (automatic on Vercel). The store receives temporary text turns or playback lines and an anonymous quota counter. It needs EVAL, INCR, EXPIRE, SET, GET and GETDEL. Check retention and provider logging before public access. Audio stays transient. A crashed worker can lose a claimed turn. Start a new case if it expires.
+
+## Personal outcomes for the UI
+
+Call `recordOutcome({id, costPaise, status:"undecided"})` from lib/outcomes.ts once for a new scored Personal verdict. Use the final verdict id, never a follow-up id. On return, find undecided cases in `readOutcomes()` and ask what happened. Call recordOutcome with the same id and cost and status "skipped", "bought" or "undecided" after an explicit answer. It returns rows and savingsPaise. Use `savingsPaise(rows)` to recompute. Call only in browser events or effects. Tell users the records live in this browser's localStorage. Catch storage errors and show that saving failed. No transcript, account or audio is needed.
 
 ## Local checks
 
@@ -39,3 +45,19 @@ Inspect the output for accuracy. Live access depends on your account.
 [Speech synthesis](https://docs.sarvam.ai/api-reference/text-to-speech/convert.md) ·
 [Chat](https://docs.sarvam.ai/api-reference/chat/chat-completions-v2.md) ·
 [Decisions](https://docs.sarvam.ai/api-reference/decisions/systemone.md)
+
+## Business API
+
+Pass `"mode":"business"` on the first submit. Follow-ups inherit mode and reject switches. Use separate clauses for each figure, e.g. “Freezer ₹40000. Extra monthly profit ₹5000. Available cash ₹50000.” Use digits and distinguish extra net profit from revenue. The response adds mode, cashPaise, monthlyProfitPaise, paybackMonths, paybackStatus and paybackNote to Business verdicts. Divide paise by 100 for rupee display only. Round months only for display. Show paybackNote when months is null. No BUY if cash is insufficient or extra profit is nonpositive. Missing evidence after two rounds yields NOT_ENOUGH_PROOF without a score.
+
+## Language handoff
+
+On the first submit, optionally include `"language":"hi-IN"` or `"language":"te-IN"` alongside mode. Default is en-IN for English and Hinglish. Questions, declines, explanations, payback notes and the three playback roles inherit that setting. Use the verdict's label for display and decision for logic. A changed language or mode requires a new case. API errors are in English. Audio transcription still uses Saaras automatic detection. Show the editable transcript before submitting with the selected language. Use digits for amounts.
+
+Example first request for the frontend team
+
+```json
+{"action":"submit","language":"te-IN","mode":"personal","text":"నాకు ₹3000 బూట్లు కావాలి. నా దగ్గర రెండు జతలు ఉన్నాయి. ఇప్పుడు సేల్ ఉంది. ఈ నెల బడ్జెట్ సరిపోదు."}
+```
+
+A 502 means a provider failed or returned output that could not be verified. A 503 indicates a storage problem and 504 indicates a timeout. Keep the draft and allow manual retry. A retry can consume additional credits. Model classification and explanation checks are conservative and may still misinterpret ambiguous input.
