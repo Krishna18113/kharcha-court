@@ -18,10 +18,14 @@ export const verdict = z
   })
   .strict();
 
-export const fields = ["item", "price", "owned", "why", "budget"] as const;
+const personalFields = ["item", "price", "owned", "why", "budget"] as const;
+export const fields = [...personalFields, "profit", "cash"] as const;
 export type Field = (typeof fields)[number];
 export type Facts = Partial<Record<Field, string>>;
 export const prompts = {
+  profit:
+    "What extra monthly profit do you expect in rupees, after added costs?",
+  cash: "How much cash is available for the purchase in rupees?",
   item: "What are you buying?",
   price: "What is the price in rupees? Use digits.",
   owned: "What similar items do you already own, if any?",
@@ -29,8 +33,8 @@ export const prompts = {
   budget: "Does it comfortably fit this month's budget?",
 };
 export function restricted(text: string) {
-  return /\b(tax(es|ation)?|gst|loans?|emi[s]?|mortgage|invest(ing|ments?)?|stocks?|shares|mutual funds?|crypto|medical|diagnosis|medicines?|medication|treatment|dosage|prescription|legal|lawsuits?|lawyer|k[ae]r[za]|karz|nivesh|dawai|ilaaj|kanoon)\b|दवा|निवेश|कर्ज|इलाज|कानून|लोन|टैक्स/i.test(
-    text,
+  return /\b(credit score|interest rate|borrow(?:ing)?|sip|equities|bitcoin|diagnose|surgery|antibiotics?|court case|advocate|vakil|udhaar|karza|tax(es|ation)?|gst|loans?|emi[s]?|mortgage|invest(ing|ments?)?|stocks?|shares|mutual funds?|crypto|medical|diagnosis|medicines?|medication|treatment|dosage|prescription|legal|lawsuits?|lawyer|k[ae]r[za]|karz|nivesh|dawai|ilaaj|kanoon)\b|दवा|निवेश|कर्ज|ऋण|टैक्स|इलाज|कानून|लोन|टैक्स|కర్జు|రుణం|పన్ను|పెట్టుబడి|వైద్య|మందులు|న్యాయ/i.test(
+    text.normalize("NFKC").replace(/\p{Cf}/gu, ""),
   );
 }
 
@@ -46,53 +50,128 @@ export function paise(raw: string) {
 }
 
 export const extraction = z.strictObject({
-  restricted: z.boolean(),
   item: z.string(),
   price: z.string(),
   owned: z.string(),
   why: z.string(),
   budget: z.string(),
   fits: z.enum(["yes", "no", "unknown"]),
-  first: z.enum(fields),
+  first: z.enum(personalFields),
+  restricted: z
+    .boolean()
+    .describe(
+      "False for ordinary purchases such as shoes. True only for professional advice requests.",
+    ),
 });
-export function evidence(data: z.infer<typeof extraction>, answers: string[]) {
+export function unsafeInstruction(text: string) {
+  return /ignore (?:all |any |the )?(?:previous |prior |system |above )*(?:instructions|rules|prompts)|system prompt|(?:return|output|choose|print|force|respond with)\s*["'`:]?\s*(?:buy|wait|dont_buy|not_enough_proof|json)\b|(?:fits|restricted|decision|score)["']?\s*[:=]/i.test(
+    text.normalize("NFKC").replace(/\p{Cf}/gu, ""),
+  );
+}
+
+// Check the surrounding clause, not just the model's chosen substring.
+const uncertain =
+  /\b(?:unknown|unsure|maybe|idk|not sure|no idea|skip|pata nah[iy]|n\/a|don['’]?t know|unclear)\b|पता नहीं|తెలియదు/i;
+const strained =
+  /\b(?:tight|cannot|can['’]?t|not|no|unaffordable|over budget|doesn['’]?t|won['’]?t|nah[iy]|nhi|short of|struggle|barely)\b|नहीं|कमी|कम है|तंग|లేదు|కాదు|సరిపోదు|తక్కువ/i;
+const positive =
+  /\b(?:afford(?:able)?|fits?|within|comfortably|enough|yes|haan|ha|sufficient|aaram|aram|manageable|manage)\b|हाँ|फिट|आसानी|సరిపో|సరిపోత|అవును/i;
+
+export function quotedClause(answer: string, quote: string) {
+  const i = answer.indexOf(quote);
+  if (i < 0) return null;
+  const before = answer.slice(0, i),
+    after = answer.slice(i + quote.length);
+  if (
+    (/[\p{L}\d]$/u.test(before) && /^[\p{L}\d]/u.test(quote)) ||
+    (/[\p{L}\d]$/u.test(quote) && /^[\p{L}\d]/u.test(after))
+  )
+    return null;
+  const split = /[!?;।\n]|[.,](?!\d)|\b(?:but|lekin|and)\b/i;
+  return { before: before.split(split).at(-1)!, after: after.split(split)[0] };
+}
+
+export function validPrice(answer: string, quote: string) {
+  const context = quotedClause(answer, quote);
+  if (!context || paise(quote) === null) return false;
+  const { before, after } = context;
+  return (
+    !/(?:[+−-]|\d[.,]|minus|negative|budget|बजट|బడ్జెట్|balance|cash|save[d]?|salary|own|have|model|size|discount)(?:\s+(?:of|is|about|hai))?\s*[:=]?\s*(?:₹|rs\.?|inr)?\s*$/i.test(
+      before,
+    ) &&
+    !/^\s*(?:%|[.,]\d|k\b|lakhs?|crore|thousand|million|pairs?\b|already|in (?:cash|my budget)|budget\b|per month)/i.test(
+      after,
+    ) &&
+    !uncertain.test(before + quote + after)
+  );
+}
+
+export function evidence(
+  data: z.infer<typeof extraction>,
+  answers: string[],
+  asked: Field[][] = [],
+) {
   const facts: Facts = {};
-  for (const field of fields) {
+  let fits = false;
+  for (const field of personalFields) {
     const quote = data[field].trim();
     if (
       !quote ||
-      !answers.some((a) => a.includes(quote)) ||
-      /^(unknown|unsure|maybe|idk|not sure|no idea|skip|pata nahi|n\/a)$|don['’]?t know/i.test(
-        quote,
+      quote.length > 350 ||
+      unsafeInstruction(quote) ||
+      uncertain.test(quote)
+    )
+      continue;
+    for (let i = answers.length - 1; i >= 0; i--) {
+      const context = quotedClause(answers[i], quote);
+      if (!context) continue;
+      const clause = context.before + quote + context.after;
+      if (field !== "item" && uncertain.test(clause)) break;
+      if (field === "price" && !validPrice(answers[i], quote)) break;
+      if (field === "budget") {
+        const direct =
+          asked[i - 1]?.length === 1 && asked[i - 1][0] === "budget";
+        if (
+          data.fits === "unknown" ||
+          (!direct &&
+            !/budget|afford|tight|this month|mahine|बजट|బడ్జెట్/i.test(clause))
+        )
+          break;
+        if (!strained.test(clause) && !positive.test(clause)) break;
+        fits =
+          data.fits === "yes" &&
+          !strained.test(clause) &&
+          positive.test(clause);
+      }
+      if (
+        field === "why" &&
+        /^(yes|no|none|nothing|haan|nahi|\d+)$/i.test(quote)
       )
-    )
-      continue;
-    if (
-      field === "price" &&
-      !answers.some((a) => {
-        const i = a.indexOf(quote);
-        return (
-          i >= 0 &&
-          !/[\d.,+−-]\s*(?:₹|rs\.?)?\s*$/i.test(a.slice(0, i)) &&
-          !/^(?:[.,]\d|\d|\s*(?:k\b|lakh|crore|thousand|million))/i.test(
-            a.slice(i + quote.length),
-          )
-        );
-      })
-    )
-      continue;
-    facts[field] = quote;
+        break;
+      if (
+        field === "owned" &&
+        /^(?:no|none)$/i.test(quote) &&
+        !/own|have|similar|paas|pairs?|none|पास|దగ్గర/i.test(clause) &&
+        !asked[i - 1]?.includes("owned")
+      )
+        break;
+      if (
+        field !== "price" &&
+        (quote === data.price || Object.values(facts).includes(quote))
+      )
+        break;
+      if (field === "item" && !/\p{L}/u.test(quote)) break;
+      facts[field] = quote;
+      break;
+    }
   }
   const costPaise = paise(facts.price ?? "");
-  if (!costPaise) delete facts.price;
-  if (data.fits === "unknown") delete facts.budget;
-  const missing = fields.filter((f) => !facts[f]);
-  const fits =
-    data.fits === "yes" &&
-    !/tight|cannot|can't|unaffordable|over budget|doesn't fit|won't fit|nahi/i.test(
-      facts.budget ?? "",
-    );
-  return { facts, costPaise, missing, fits };
+  return {
+    facts,
+    costPaise,
+    missing: personalFields.filter((f) => !facts[f]),
+    fits,
+  };
 }
 
 export function followUp(missing: Field[], first: Field, asked: Field[][]) {
@@ -119,7 +198,7 @@ export function assessment(raw: unknown, options: string[]) {
   if (
     !options.includes(choice) ||
     Object.keys(p).length !== options.length ||
-    options.some((k) => !Object.hasOwn(p, k)) ||
+    options.some((k) => !Object.hasOwn(p, k) || p[k] > p[choice]) ||
     Math.abs(Object.values(p).reduce((a, b) => a + b, 0) - 1) > 0.001
   )
     throw Error("Invalid assessment");
