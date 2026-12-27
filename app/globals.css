@@ -1,0 +1,40 @@
+﻿@import "tailwindcss";
+:root{--wine:#731e35;--gold:#c28a42;--ink:#302126}
+body{background:#fff9ed;color:var(--ink);font:17px/1.55 Arial,sans-serif}
+header,main{width:min(1120px,90%);margin:auto}
+header{height:84px;border-bottom:1px solid #dbc9aa}
+button,summary{cursor:pointer;color:var(--wine);font-weight:600;min-height:46px;padding:10px}
+button:disabled{opacity:.5;cursor:default}
+button:hover:enabled,summary:hover{text-decoration:underline}
+.brand,h1,h2{font:bold 26px/1.05 Georgia,serif;letter-spacing:-.04em}
+.brand{padding:0}
+small{font:bold 12px/1.4 Arial;letter-spacing:.13em;color:var(--wine)}
+.landing{display:grid;align-items:center;text-align:center;gap:30px;padding:5vh 0}
+h1{font-size:clamp(39px,10vw,76px);margin:18px 0}
+em{color:var(--wine)}
+p{margin:12px 0;overflow-wrap:anywhere}
+.landing p{max-width:425px;margin:16px auto;color:#59484a;font-size:18px}
+.primary,.mic{background:var(--wine);color:white;border-radius:12px;padding:16px 32px;margin:12px 0;box-shadow:0 4px #48101f}
+.note{font-size:14px;color:#6b5751;margin-top:10px}
+.bench{width:min(100%,470px);margin:auto;aspect-ratio:1.15;position:relative;isolation:isolate}
+.arch{position:absolute;inset:0 9% 4%;border-radius:50% 50% 0 0;background:#efc985;border:5px double var(--gold);box-shadow:inset 0 0 0 10px #fff5dc;text-align:center;font:clamp(36px,6vw,63px) Georgia;color:var(--wine);padding-top:4%}
+.bench svg{position:absolute;bottom:16%;width:34%}
+.bench svg:first-of-type{left:31%;width:38%;bottom:30%}
+.bench svg:nth-of-type(2){left:0}
+.bench svg:last-of-type{right:0}
+.wood{position:absolute;bottom:0;width:100%;height:19%;background:#602632;color:#ffe2aa;display:grid;place-items:center;border-block:6px double #bc8047;border-radius:6px;font:clamp(11px,2vw,16px) Georgia;letter-spacing:.14em}
+.case{max-width:650px;padding:28px 0}
+h2{font-size:clamp(30px,5vw,42px);margin:18px 0}
+textarea,input{display:block;width:100%;padding:14px;border:1px solid #bba487;border-radius:12px;background:#fffdf8;margin-top:10px;font-weight:400}
+.mic{display:flex;align-items:center;gap:10px;margin:20px auto}
+.case .primary{width:100%}
+details,.row{border-bottom:1px solid #dfd0b8;padding:10px 0}
+.row{display:flex;align-items:center;gap:16px}
+.row svg{width:22%;max-width:105px;flex:none}
+.active{background:#f8e5ba}
+.stamp{color:var(--wine);border:4px double;padding:8px;transform:rotate(-3deg);animation:stamp .35s ease-out}
+@keyframes stamp{from{opacity:0;transform:scale(1.25) rotate(6deg)}}
+@media(prefers-reduced-motion:reduce){.stamp{animation:none}}
+@media(max-width:530px){header{height:65px}header small{font-size:9px}.brand{font-size:21px}.bench{width:75%}.landing{gap:18px;padding:3vh 0}.arch{font-size:28px}.landing p{font-size:16px}}
+@media(min-width:880px){.landing{grid-template-columns:1.15fr 1fr;text-align:left;min-height:75vh}.bench{order:2}.landing p{margin-left:0}h1{font-size:min(6vw,76px)}}
+aside{border:1px solid #bf9965;padding:14px;margin-bottom:24px;border-radius:12px}
