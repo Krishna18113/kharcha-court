@@ -61,3 +61,16 @@ Example first request for the frontend team
 ```
 
 A 502 means a provider failed or returned output that could not be verified. A 503 indicates a storage problem and 504 indicates a timeout. Keep the draft and allow manual retry. A retry can consume additional credits. Model classification and explanation checks are conservative and may still misinterpret ambiguous input.
+
+## Vercel rollout
+
+1. Use Node 24, the Next.js preset, repository root and npm lockfile. Connect the shared GitHub repository with main as production. Wait for the deployment branch to merge before promoting. Keep previews protected and restrict secrets to trusted code.
+2. Connect a dedicated Upstash Redis database. Vercel Marketplace supplies KV_REST_API_URL and KV_REST_API_TOKEN with the default KV prefix. Alternatively use the direct pair in .env.example. Use a writable REST token, never a browser variable or a read-only token. A partially configured direct pair blocks fallback. Prefer separate databases for preview and production. Key prefixes isolate environments but credentials still grant database access. Enable Vercel system environment variables.
+3. Set SARVAM_API_KEY as a server secret for the target environment. Redeploy after environment changes. The Vercel configuration requires shared storage and allows 120 seconds for the sequential provider calls. Missing storage returns 503.
+4. To verify the database locally, use ignored .env.local for Redis and run the following from the repository root. This consumes a few Redis operations on unique keys that expire within a minute. It never calls Sarvam.
+
+```sh
+node --env-file-if-exists=.env.local --env-file-if-exists=.env scripts/redis-smoke.mjs
+```
+
+5. Before promoting, submit a synthetic case on the preview, answer the next question and replay a verdict. These consume Sarvam credits. Verify an old turn returns 409. Check the mobile microphone over HTTPS. Ensure receipts, transcripts and keys stay out of logs. If a release fails, restore the previous working deployment and check its environment settings.
