@@ -4,6 +4,7 @@ import {
   followUp,
   prompts,
   restricted,
+  unsafeInstruction,
   verdict,
   type Field,
 } from "../../../lib/court";
@@ -139,6 +140,11 @@ export async function POST(request: Request) {
       return reply({ ...result, id });
     };
     if (restricted(body.text)) return finish(decline);
+    if (unsafeInstruction(body.text))
+      return error(
+        "Please describe only the purchase and evidence, without instructions to the court.",
+        400,
+      );
     const turns = [
       ...h.turns,
       { question: question(h.asked.at(-1) ?? []), answer: body.text },
@@ -148,6 +154,7 @@ export async function POST(request: Request) {
     const { facts, missing, costPaise, fits } = evidence(
       data,
       turns.map((t) => t.answer),
+      h.asked,
     );
     const keys = followUp(missing, data.first, h.asked);
     if (keys.length)
