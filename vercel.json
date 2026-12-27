@@ -1,0 +1,8 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "nextjs",
+  "env": { "COURT_REQUIRE_SHARED": "1" },
+  "functions": {
+    "app/api/court/route.ts": { "maxDuration": 120 }
+  }
+}

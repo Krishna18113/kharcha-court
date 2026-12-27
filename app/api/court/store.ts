@@ -4,13 +4,28 @@ let remaining = 0,
   reset = 0;
 export class StoreError extends Error {}
 
+function prefix() {
+  const environment = process.env.VERCEL_ENV;
+  if (environment === "production") return "court:v2:production:";
+  if (environment === "preview") return "court:v2:preview:";
+  return "court:v2:development:";
+}
+
 async function command(...args: (string | number)[]) {
-  const url = process.env.UPSTASH_REDIS_REST_URL;
-  const token = process.env.UPSTASH_REDIS_REST_TOKEN;
+  // Never pair a URL from one integration with the other integration's token.
+  const direct =
+    process.env.UPSTASH_REDIS_REST_URL || process.env.UPSTASH_REDIS_REST_TOKEN;
+  const url = direct
+    ? process.env.UPSTASH_REDIS_REST_URL
+    : process.env.KV_REST_API_URL;
+  const token = direct
+    ? process.env.UPSTASH_REDIS_REST_TOKEN
+    : process.env.KV_REST_API_TOKEN;
   if (
     !url &&
     !token &&
     !process.env.VERCEL &&
+    !process.env.VERCEL_ENV &&
     process.env.COURT_REQUIRE_SHARED !== "1"
   )
     return undefined;
@@ -36,12 +51,12 @@ async function command(...args: (string | number)[]) {
   }
 }
 
-export async function admit() {
+export async function admit(bucket = "requests") {
   const count = await command(
     "EVAL",
     "local n=redis.call('INCR',KEYS[1]); if n==1 then redis.call('EXPIRE',KEYS[1],60) end; return n",
     1,
-    "court:v2:requests",
+    prefix() + bucket,
   );
   if (count !== undefined) {
     if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 1)
@@ -55,7 +70,7 @@ export async function admit() {
   return remaining-- > 0;
 }
 export async function claim(id: string, consume = true) {
-  const value = await command(consume ? "GETDEL" : "GET", "court:v2:" + id);
+  const value = await command(consume ? "GETDEL" : "GET", prefix() + id);
   if (value !== undefined) {
     if (value !== null && typeof value !== "string") throw new StoreError();
     return value as string | null;
@@ -68,7 +83,7 @@ export async function claim(id: string, consume = true) {
 export async function save(id: string, value: string, expires: number) {
   const ttl = expires - Date.now();
   if (ttl <= 0) return;
-  const result = await command("SET", "court:v2:" + id, value, "PX", ttl, "NX");
+  const result = await command("SET", prefix() + id, value, "PX", ttl, "NX");
   if (result !== undefined) {
     if (result !== "OK") throw new StoreError();
     return;

@@ -1,4 +1,4 @@
-import { afterEach, expect, test, vi } from "vitest";
+import { beforeEach, afterEach, expect, test, vi } from "vitest";
 import { POST } from "./route";
 
 function send(body: string | Uint8Array<ArrayBuffer>) {
@@ -271,4 +271,49 @@ test("invented feature instead of supplied sale is rejected", async () => {
   await expect(explain({ item: "shoes", why: "sale" }, "WAIT")).rejects.toThrow(
     "Missing sale evidence",
   );
+});
+
+// Never use real storage or provider credentials in offline tests.
+beforeEach(() => {
+  for (const key of [
+    "VERCEL",
+    "VERCEL_ENV",
+    "COURT_REQUIRE_SHARED",
+    "UPSTASH_REDIS_REST_URL",
+    "UPSTASH_REDIS_REST_TOKEN",
+    "KV_REST_API_URL",
+    "KV_REST_API_TOKEN",
+    "SARVAM_API_KEY",
+  ])
+    vi.stubEnv(key, undefined);
+});
+
+test("Vercel requires a complete pair before a paid request", async () => {
+  const mock = mockChat(incomplete);
+  vi.stubEnv("VERCEL", "1");
+  expect((await submit("shoes")).status).toBe(503);
+  vi.stubEnv("UPSTASH_REDIS_REST_URL", "https://direct.invalid");
+  vi.stubEnv("KV_REST_API_TOKEN", "offline");
+  expect((await submit("shoes")).status).toBe(503);
+  expect(mock).not.toHaveBeenCalled();
+});
+test("Marketplace uses writable credentials and separates deployment keys", async () => {
+  const { claim } = await import("./store");
+  vi.stubEnv("KV_REST_API_URL", "https://marketplace.invalid");
+  vi.stubEnv("KV_REST_API_TOKEN", "offline");
+  const mock = vi.fn(async (_url: string, _init: RequestInit) =>
+    Response.json({ result: null }),
+  );
+  vi.stubGlobal("fetch", mock);
+  for (const env of ["production", "preview"]) {
+    vi.stubEnv("VERCEL_ENV", env);
+    expect(await claim("synthetic")).toBeNull();
+    expect(mock).toHaveBeenLastCalledWith(
+      "https://marketplace.invalid",
+      expect.objectContaining({
+        headers: expect.objectContaining({ Authorization: "Bearer offline" }),
+        body: JSON.stringify(["GETDEL", "court:v2:" + env + ":synthetic"]),
+      }),
+    );
+  }
 });
