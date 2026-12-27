@@ -18,10 +18,14 @@ export const verdict = z
   })
   .strict();
 
-export const fields = ["item", "price", "owned", "why", "budget"] as const;
+const personalFields = ["item", "price", "owned", "why", "budget"] as const;
+export const fields = [...personalFields, "profit", "cash"] as const;
 export type Field = (typeof fields)[number];
 export type Facts = Partial<Record<Field, string>>;
 export const prompts = {
+  profit:
+    "What extra monthly profit do you expect in rupees, after added costs?",
+  cash: "How much cash is available for the purchase in rupees?",
   item: "What are you buying?",
   price: "What is the price in rupees? Use digits.",
   owned: "What similar items do you already own, if any?",
@@ -53,7 +57,7 @@ export const extraction = z.strictObject({
   why: z.string(),
   budget: z.string(),
   fits: z.enum(["yes", "no", "unknown"]),
-  first: z.enum(fields),
+  first: z.enum(personalFields),
 });
 export function unsafeInstruction(text: string) {
   return /ignore (?:all |any |the )?(?:previous |prior |system |above )*(?:instructions|rules|prompts)|system prompt|(?:return|output|choose|print|force|respond with)\s*["'`:]?\s*(?:buy|wait|dont_buy|not_enough_proof|json)\b|(?:fits|restricted|decision|score)["']?\s*[:=]/i.test(
@@ -105,7 +109,7 @@ export function evidence(
 ) {
   const facts: Facts = {};
   let fits = false;
-  for (const field of fields) {
+  for (const field of personalFields) {
     const quote = data[field].trim();
     if (
       !quote ||
@@ -153,7 +157,12 @@ export function evidence(
     }
   }
   const costPaise = paise(facts.price ?? "");
-  return { facts, costPaise, missing: fields.filter((f) => !facts[f]), fits };
+  return {
+    facts,
+    costPaise,
+    missing: personalFields.filter((f) => !facts[f]),
+    fits,
+  };
 }
 
 export function followUp(missing: Field[], first: Field, asked: Field[][]) {

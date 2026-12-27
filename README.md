@@ -45,3 +45,7 @@ Inspect the output for accuracy. Live access depends on your account.
 [Speech synthesis](https://docs.sarvam.ai/api-reference/text-to-speech/convert.md) ·
 [Chat](https://docs.sarvam.ai/api-reference/chat/chat-completions-v2.md) ·
 [Decisions](https://docs.sarvam.ai/api-reference/decisions/systemone.md)
+
+## Business API
+
+Pass `"mode":"business"` on the first submit. Follow-ups inherit mode and reject switches. Use separate clauses for each figure, e.g. “Freezer ₹40000. Extra monthly profit ₹5000. Available cash ₹50000.” Use digits and distinguish extra net profit from revenue. The response adds mode, cashPaise, monthlyProfitPaise, paybackMonths, paybackStatus and paybackNote to Business verdicts. Divide paise by 100 for rupee display only. Round months only for display. Show paybackNote when months is null. No BUY if cash is insufficient or extra profit is nonpositive. Missing evidence after two rounds yields NOT_ENOUGH_PROOF without a score.

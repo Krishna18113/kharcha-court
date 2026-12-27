@@ -181,3 +181,55 @@ test("malformed provider content does not leak to the client", async () => {
   expect(response.status).toBe(502);
   expect(await response.text()).not.toContain("private");
 });
+
+test("Business verdict includes computed payback without Personal fields", async () => {
+  const mock = mockChat({
+    item: "freezer",
+    price: "40000",
+    profit: "5000",
+    cash: "50000",
+    first: "item",
+    restricted: false,
+  });
+  mock
+    .mockImplementationOnce(mock.getMockImplementation()!)
+    .mockResolvedValueOnce(
+      Response.json({
+        answers: {
+          decision: {
+            type: "choice",
+            choice: "BUY",
+            probabilities: { BUY: 0.8, WAIT: 0.1, DONT_BUY: 0.1 },
+          },
+        },
+      }),
+    )
+    .mockResolvedValueOnce(
+      Response.json({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                defence: "Cash covers it.",
+                prosecution: "Is profit realistic?",
+                reason: "Expected profit is positive.",
+                nextStep: "Verify the estimate.",
+              }),
+            },
+          },
+        ],
+      }),
+    );
+  const response = await send(
+    JSON.stringify({
+      action: "submit",
+      mode: "business",
+      text: "freezer 40000. extra monthly profit 5000. cash 50000.",
+    }),
+  );
+  expect(await response.json()).toMatchObject({
+    decision: "BUY",
+    paybackMonths: 8,
+    score: 80,
+  });
+});

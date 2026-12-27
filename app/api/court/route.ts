@@ -1,3 +1,4 @@
+import { businessEvidence } from "../../../lib/business";
 import { z } from "zod";
 import {
   evidence,
@@ -9,10 +10,19 @@ import {
   type Field,
   fields,
 } from "../../../lib/court";
-import { extract, decide, explain, speak, transcribe } from "./sarvam";
+import {
+  extractBusiness,
+  extract,
+  decide,
+  explain,
+  speak,
+  transcribe,
+} from "./sarvam";
 
 import { admit, claim, save, StoreError } from "./store";
+const modeSchema = z.enum(["personal", "business"]);
 const hearing = z.strictObject({
+  mode: modeSchema.optional(),
   turns: z
     .array(
       z.strictObject({ question: z.string(), answer: z.string().max(1000) }),
@@ -26,6 +36,7 @@ type Hearing = z.infer<typeof hearing>;
 const input = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("submit"),
+    mode: modeSchema.optional(),
     id: z.uuid().optional(),
     text: z.string().max(1000).trim().min(1),
   }),
@@ -48,6 +59,8 @@ const question = (keys: Field[]) => {
   if (keys.length === 0) return "";
   if (keys.length === 1) return prompts[keys[0]];
   const details = {
+    profit: "expected extra monthly net profit",
+    cash: "available cash in rupees",
     item: "the purchase",
     price: "its price in rupees (digits)",
     owned: "similar items you own (or none)",
@@ -124,6 +137,9 @@ export async function POST(request: Request) {
       return reply({ audio: await speak(line, body.index) });
     }
     if (h.lines || h.turns.length >= 3) return error("Start a new case.", 409);
+    const mode = h.mode ?? body.mode ?? "personal";
+    if (body.mode && body.mode !== mode)
+      return error("Start a new case to change mode.", 400);
     const finish = async (result: object, next?: Partial<Hearing>) => {
       if (!next) {
         restore = undefined;
@@ -134,6 +150,7 @@ export async function POST(request: Request) {
         turns: [],
         asked: [],
         ...next,
+        mode,
         expires: Date.now() + 900000,
       });
       await save(id, JSON.stringify(entry), entry.expires);
@@ -150,13 +167,30 @@ export async function POST(request: Request) {
       ...h.turns,
       { question: question(h.asked.at(-1) ?? []), answer: body.text },
     ];
-    const data = await extract(turns);
+    const answers = turns.map((t) => t.answer);
+    const data =
+      mode === "business" ? await extractBusiness(turns) : await extract(turns);
     if (data.restricted) return await finish(decline);
-    const { facts, missing, costPaise, fits } = evidence(
-      data,
-      turns.map((t) => t.answer),
-      h.asked,
-    );
+    const reviewed =
+      "profit" in data
+        ? businessEvidence(data, answers, h.asked)
+        : evidence(data, answers, h.asked);
+    const { facts, missing, costPaise, fits } = reviewed;
+    const metrics = "metrics" in reviewed ? reviewed.metrics : undefined;
+    const extra = metrics
+      ? {
+          mode,
+          ...metrics,
+          paybackNote:
+            metrics.paybackStatus === "unknown_profit"
+              ? "Find out the extra monthly profit to estimate payback."
+              : metrics.paybackStatus === "nonpositive_profit"
+                ? "With no positive extra monthly profit, the purchase cannot pay for itself from that profit."
+                : metrics.paybackStatus === "missing_price"
+                  ? "Check the purchase price to estimate payback."
+                  : null,
+        }
+      : {};
     const keys = followUp(missing, data.first, h.asked);
     if (keys.length)
       return await finish(
@@ -166,6 +200,7 @@ export async function POST(request: Request) {
     if (missing.length)
       return await finish({
         kind: "verdict",
+        ...extra,
         ...verdict.parse({
           decision: "NOT_ENOUGH_PROOF",
           reason: "Some purchase details are still unclear.",
@@ -174,14 +209,37 @@ export async function POST(request: Request) {
             missing.map((k) => prompts[k]).join(" "),
         }),
       });
-    const { decision, score } = await decide(facts, fits);
+    const { decision, score } = await decide(facts, fits, metrics);
     const { defence, prosecution, reason, nextStep } = await explain(
       facts,
       decision,
+      metrics
+        ? {
+            paybackStatus: metrics.paybackStatus,
+            covers: metrics.cashPaise >= costPaise,
+            positive: metrics.monthlyProfitPaise > 0,
+            cash:
+              metrics.cashPaise >= costPaise
+                ? "Available cash covers this purchase."
+                : "Cash is insufficient.",
+            profit:
+              metrics.monthlyProfitPaise > 0
+                ? "The owner expects extra monthly profit."
+                : "No positive extra profit expected.",
+          }
+        : undefined,
     );
     const result = verdict.parse({ decision, reason, nextStep });
     return await finish(
-      { kind: "verdict", ...result, defence, prosecution, score, costPaise },
+      {
+        kind: "verdict",
+        ...result,
+        ...extra,
+        defence,
+        prosecution,
+        score,
+        costPaise,
+      },
       {
         lines: [
           defence,
