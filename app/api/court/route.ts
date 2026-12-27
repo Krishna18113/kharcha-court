@@ -1,3 +1,4 @@
+import { copy, languageSchema, type Language } from "../../../lib/language";
 import { businessEvidence } from "../../../lib/business";
 import { z } from "zod";
 import {
@@ -23,6 +24,7 @@ import { admit, claim, save, StoreError } from "./store";
 const modeSchema = z.enum(["personal", "business"]);
 const hearing = z.strictObject({
   mode: modeSchema.optional(),
+  language: languageSchema.optional(),
   turns: z
     .array(
       z.strictObject({ question: z.string(), answer: z.string().max(1000) }),
@@ -37,6 +39,7 @@ const input = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("submit"),
     mode: modeSchema.optional(),
+    language: languageSchema.optional(),
     id: z.uuid().optional(),
     text: z.string().max(1000).trim().min(1),
   }),
@@ -50,13 +53,15 @@ const reply = (body: object, status = 200) =>
   Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
 const error = (message: string, status: number) =>
   reply({ error: message }, status);
-const decline = {
-  kind: "declined",
-  message:
-    "This court cannot advise on tax, loans, investments, medical or legal matters. Please consult a qualified professional.",
-};
-const question = (keys: Field[]) => {
-  if (keys.length === 0) return "";
+const question = (keys: Field[], lang: Language) => {
+  if (!keys.length) return "";
+  if (lang !== "en-IN") {
+    const details = copy[lang].details;
+    const list = keys.map((k) => details[k]).join(", ");
+    return lang === "hi-IN"
+      ? "क्या आप ये विवरण बता सकते हैं — " + list + "?"
+      : "ఈ వివరాలు చెప్పగలరా — " + list + "?";
+  }
   if (keys.length === 1) return prompts[keys[0]];
   const details = {
     profit: "expected extra monthly net profit",
@@ -134,9 +139,14 @@ export async function POST(request: Request) {
       const line = h.lines?.[body.index];
       if (!line)
         return error("No speech available. Read the text instead.", 400);
-      return reply({ audio: await speak(line, body.index) });
+      return reply({ audio: await speak(line, body.index, h.language) });
     }
     if (h.lines || h.turns.length >= 3) return error("Start a new case.", 409);
+    const lang = h.language ?? body.language ?? "en-IN";
+    if (body.language && body.language !== lang)
+      return error("Start a new case to change language.", 400);
+    const local = copy[lang];
+    const decline = { kind: "declined", message: local.decline };
     const mode = h.mode ?? body.mode ?? "personal";
     if (body.mode && body.mode !== mode)
       return error("Start a new case to change mode.", 400);
@@ -150,6 +160,7 @@ export async function POST(request: Request) {
         turns: [],
         asked: [],
         ...next,
+        language: lang,
         mode,
         expires: Date.now() + 900000,
       });
@@ -165,7 +176,7 @@ export async function POST(request: Request) {
       );
     const turns = [
       ...h.turns,
-      { question: question(h.asked.at(-1) ?? []), answer: body.text },
+      { question: question(h.asked.at(-1) ?? [], lang), answer: body.text },
     ];
     const answers = turns.map((t) => t.answer);
     const data =
@@ -181,32 +192,28 @@ export async function POST(request: Request) {
       ? {
           mode,
           ...metrics,
-          paybackNote:
-            metrics.paybackStatus === "unknown_profit"
-              ? "Find out the extra monthly profit to estimate payback."
-              : metrics.paybackStatus === "nonpositive_profit"
-                ? "With no positive extra monthly profit, the purchase cannot pay for itself from that profit."
-                : metrics.paybackStatus === "missing_price"
-                  ? "Check the purchase price to estimate payback."
-                  : null,
+          paybackNote: local.note[metrics.paybackStatus],
         }
       : {};
     const keys = followUp(missing, data.first, h.asked);
     if (keys.length)
       return await finish(
-        { kind: "question", question: question(keys), round: turns.length },
+        {
+          kind: "question",
+          question: question(keys, lang),
+          round: turns.length,
+        },
         { turns, asked: [...h.asked, keys] },
       );
     if (missing.length)
       return await finish({
         kind: "verdict",
         ...extra,
+        label: local.labels.NOT_ENOUGH_PROOF,
         ...verdict.parse({
           decision: "NOT_ENOUGH_PROOF",
-          reason: "Some purchase details are still unclear.",
-          nextStep:
-            "Before opening another case, check these details. " +
-            missing.map((k) => prompts[k]).join(" "),
+          reason: local.missing,
+          nextStep: question(missing, lang),
         }),
       });
     const { decision, score } = await decide(facts, fits, metrics);
@@ -228,12 +235,14 @@ export async function POST(request: Request) {
                 : "No positive extra profit expected.",
           }
         : undefined,
+      lang,
     );
     const result = verdict.parse({ decision, reason, nextStep });
     return await finish(
       {
         kind: "verdict",
         ...result,
+        label: local.labels[result.decision],
         ...extra,
         defence,
         prosecution,
@@ -244,9 +253,7 @@ export async function POST(request: Request) {
         lines: [
           defence,
           prosecution,
-          decision === "DONT_BUY"
-            ? "Don't buy. " + reason + " " + nextStep
-            : decision + ". " + reason + " " + nextStep,
+          local.labels[result.decision] + ". " + reason + " " + nextStep,
         ],
       },
     );

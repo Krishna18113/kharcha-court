@@ -233,3 +233,42 @@ test("Business verdict includes computed payback without Personal fields", async
     score: 80,
   });
 });
+
+test.each([
+  ["hi-IN", "कीमत", "नहीं"],
+  ["te-IN", "ధర", "లేదు"],
+])(
+  "preserve %s through questions and no-proof verdict",
+  async (language, price, label) => {
+    mockChat(incomplete);
+    const a = await (
+      await send(JSON.stringify({ action: "submit", text: "shoes", language }))
+    ).json();
+    expect(a.question).toContain(price);
+    const changed = await send(
+      JSON.stringify({
+        action: "submit",
+        text: "unknown",
+        language: "en-IN",
+        id: a.id,
+      }),
+    );
+    expect(changed.status).toBe(400);
+    const b = await (await submit("unknown", a.id)).json();
+    const result = await (await submit("unknown", b.id)).json();
+    expect(result.label).toContain(label);
+    expect(result.score).toBeUndefined();
+  },
+);
+test("invented feature instead of supplied sale is rejected", async () => {
+  const { explain } = await import("./sarvam");
+  mockChat({
+    defence: "The shoes give you support.",
+    prosecution: "You own two pairs.",
+    reason: "Budget is tight.",
+    nextStep: "Use what you own.",
+  });
+  await expect(explain({ item: "shoes", why: "sale" }, "WAIT")).rejects.toThrow(
+    "Missing sale evidence",
+  );
+});

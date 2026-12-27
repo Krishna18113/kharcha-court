@@ -122,3 +122,24 @@ test("reject embedded instructions and concealed restrictions", () => {
   );
   expect(restricted("l\u200boan")).toBe(true);
 });
+
+test.each(["बजट कम है", "బడ్జెట్ సరిపోదు"])(
+  "negative budget overrides positive prediction: %s",
+  (budget) => {
+    const result = evidence(
+      {
+        item: "",
+        owned: "",
+        why: "",
+        budget,
+        price: "",
+        fits: "yes",
+        first: "price",
+        restricted: false,
+      },
+      [budget],
+    );
+    expect(result.fits).toBe(false);
+    expect(result.missing).not.toContain("budget");
+  },
+);

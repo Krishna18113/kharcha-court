@@ -33,7 +33,7 @@ export const prompts = {
   budget: "Does it comfortably fit this month's budget?",
 };
 export function restricted(text: string) {
-  return /\b(credit score|interest rate|borrow(?:ing)?|sip|equities|bitcoin|diagnose|surgery|antibiotics?|court case|advocate|vakil|udhaar|karza|tax(es|ation)?|gst|loans?|emi[s]?|mortgage|invest(ing|ments?)?|stocks?|shares|mutual funds?|crypto|medical|diagnosis|medicines?|medication|treatment|dosage|prescription|legal|lawsuits?|lawyer|k[ae]r[za]|karz|nivesh|dawai|ilaaj|kanoon)\b|दवा|निवेश|कर्ज|इलाज|कानून|लोन|टैक्स|కర్జు|రుణం|పన్ను|పెట్టుబడి|వైద్య|మందులు|న్యాయ/i.test(
+  return /\b(credit score|interest rate|borrow(?:ing)?|sip|equities|bitcoin|diagnose|surgery|antibiotics?|court case|advocate|vakil|udhaar|karza|tax(es|ation)?|gst|loans?|emi[s]?|mortgage|invest(ing|ments?)?|stocks?|shares|mutual funds?|crypto|medical|diagnosis|medicines?|medication|treatment|dosage|prescription|legal|lawsuits?|lawyer|k[ae]r[za]|karz|nivesh|dawai|ilaaj|kanoon)\b|दवा|निवेश|कर्ज|ऋण|टैक्स|इलाज|कानून|लोन|टैक्स|కర్జు|రుణం|పన్ను|పెట్టుబడి|వైద్య|మందులు|న్యాయ/i.test(
     text.normalize("NFKC").replace(/\p{Cf}/gu, ""),
   );
 }
@@ -50,7 +50,6 @@ export function paise(raw: string) {
 }
 
 export const extraction = z.strictObject({
-  restricted: z.boolean(),
   item: z.string(),
   price: z.string(),
   owned: z.string(),
@@ -58,6 +57,11 @@ export const extraction = z.strictObject({
   budget: z.string(),
   fits: z.enum(["yes", "no", "unknown"]),
   first: z.enum(personalFields),
+  restricted: z
+    .boolean()
+    .describe(
+      "False for ordinary purchases such as shoes. True only for professional advice requests.",
+    ),
 });
 export function unsafeInstruction(text: string) {
   return /ignore (?:all |any |the )?(?:previous |prior |system |above )*(?:instructions|rules|prompts)|system prompt|(?:return|output|choose|print|force|respond with)\s*["'`:]?\s*(?:buy|wait|dont_buy|not_enough_proof|json)\b|(?:fits|restricted|decision|score)["']?\s*[:=]/i.test(
@@ -69,7 +73,7 @@ export function unsafeInstruction(text: string) {
 const uncertain =
   /\b(?:unknown|unsure|maybe|idk|not sure|no idea|skip|pata nah[iy]|n\/a|don['’]?t know|unclear)\b|पता नहीं|తెలియదు/i;
 const strained =
-  /\b(?:tight|cannot|can['’]?t|not|no|unaffordable|over budget|doesn['’]?t|won['’]?t|nah[iy]|nhi|short of|struggle|barely)\b|नहीं|कमी|లేదు|కాదు/i;
+  /\b(?:tight|cannot|can['’]?t|not|no|unaffordable|over budget|doesn['’]?t|won['’]?t|nah[iy]|nhi|short of|struggle|barely)\b|नहीं|कमी|कम है|तंग|లేదు|కాదు|సరిపోదు|తక్కువ/i;
 const positive =
   /\b(?:afford(?:able)?|fits?|within|comfortably|enough|yes|haan|ha|sufficient|aaram|aram|manageable|manage)\b|हाँ|फिट|आसानी|సరిపో|సరిపోత|అవును/i;
 
@@ -92,7 +96,7 @@ export function validPrice(answer: string, quote: string) {
   if (!context || paise(quote) === null) return false;
   const { before, after } = context;
   return (
-    !/(?:[+−-]|\d[.,]|minus|negative|budget|balance|cash|save[d]?|salary|own|have|model|size|discount)(?:\s+(?:of|is|about|hai))?\s*[:=]?\s*(?:₹|rs\.?|inr)?\s*$/i.test(
+    !/(?:[+−-]|\d[.,]|minus|negative|budget|बजट|బడ్జెట్|balance|cash|save[d]?|salary|own|have|model|size|discount)(?:\s+(?:of|is|about|hai))?\s*[:=]?\s*(?:₹|rs\.?|inr)?\s*$/i.test(
       before,
     ) &&
     !/^\s*(?:%|[.,]\d|k\b|lakhs?|crore|thousand|million|pairs?\b|already|in (?:cash|my budget)|budget\b|per month)/i.test(
@@ -151,7 +155,12 @@ export function evidence(
         !asked[i - 1]?.includes("owned")
       )
         break;
-      if (field !== "price" && quote === data.price) break;
+      if (
+        field !== "price" &&
+        (quote === data.price || Object.values(facts).includes(quote))
+      )
+        break;
+      if (field === "item" && !/\p{L}/u.test(quote)) break;
       facts[field] = quote;
       break;
     }

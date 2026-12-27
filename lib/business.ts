@@ -10,8 +10,12 @@ import {
 
 const keys = ["item", "price", "profit", "cash"] as const;
 export const businessExtraction = z.strictObject({
-  restricted: z.boolean(),
   first: z.enum(keys),
+  restricted: z
+    .boolean()
+    .describe(
+      "False for shop purchases. True only for professional advice requests.",
+    ),
   item: z.string(),
   price: z.string(),
   profit: z.string(),

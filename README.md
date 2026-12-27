@@ -4,7 +4,7 @@ Before you or your shop spends money, take it to court.
 
 ## Personal courtroom
 
-Set SARVAM_API_KEY in an ignored .env.local file or the server environment before running the app. Live submissions and playback spend Sarvam credits. Keep the key off the client. Type in English or Hinglish, or record on localhost or HTTPS. Review the transcript, including the price in rupees, before submitting. Responses are in English.
+Set SARVAM_API_KEY in an ignored .env.local file or the server environment before running the app. Live submissions and playback spend Sarvam credits. Keep the key off the client. Type in English or Hinglish, or record on localhost or HTTPS. Review the transcript, including the price in rupees, before submitting. The current UI requests English responses. The API also supports Hindi and Telugu.
 
 Try “I need shoes for ₹8000. I have no shoes. I start work tomorrow. They fit this month's budget comfortably.” Omit details to exercise up to two follow-up rounds. Playback is opt-in.
 
@@ -49,3 +49,15 @@ Inspect the output for accuracy. Live access depends on your account.
 ## Business API
 
 Pass `"mode":"business"` on the first submit. Follow-ups inherit mode and reject switches. Use separate clauses for each figure, e.g. “Freezer ₹40000. Extra monthly profit ₹5000. Available cash ₹50000.” Use digits and distinguish extra net profit from revenue. The response adds mode, cashPaise, monthlyProfitPaise, paybackMonths, paybackStatus and paybackNote to Business verdicts. Divide paise by 100 for rupee display only. Round months only for display. Show paybackNote when months is null. No BUY if cash is insufficient or extra profit is nonpositive. Missing evidence after two rounds yields NOT_ENOUGH_PROOF without a score.
+
+## Language handoff
+
+On the first submit, optionally include `"language":"hi-IN"` or `"language":"te-IN"` alongside mode. Default is en-IN for English and Hinglish. Questions, declines, explanations, payback notes and the three playback roles inherit that setting. Use the verdict's label for display and decision for logic. A changed language or mode requires a new case. API errors are in English. Audio transcription still uses Saaras automatic detection. Show the editable transcript before submitting with the selected language. Use digits for amounts.
+
+Example first request for the frontend team
+
+```json
+{"action":"submit","language":"te-IN","mode":"personal","text":"నాకు ₹3000 బూట్లు కావాలి. నా దగ్గర రెండు జతలు ఉన్నాయి. ఇప్పుడు సేల్ ఉంది. ఈ నెల బడ్జెట్ సరిపోదు."}
+```
+
+A 502 means a provider failed or returned output that could not be verified. A 503 indicates a storage problem and 504 indicates a timeout. Keep the draft and allow manual retry. A retry can consume additional credits. Model classification and explanation checks are conservative and may still misinterpret ambiguous input.

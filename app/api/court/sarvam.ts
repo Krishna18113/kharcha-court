@@ -1,3 +1,4 @@
+import { copy, type Language } from "../../../lib/language";
 import { businessExtraction } from "../../../lib/business";
 import { z } from "zod";
 import {
@@ -56,7 +57,7 @@ async function chat<T extends z.ZodObject>(
 export function extract(turns: object[]) {
   return chat(
     extraction,
-    `Read English or Hinglish personal purchase answers. Set restricted=false for ordinary shopping and affordability. Set restricted=true for any tax, loan, investment, medical or legal advice, including indirect requests. For item (name only), price (full exact numeric rupee amount with any sign and decimals, never a budget or count), owned (similar possessions or explicit absence), why (reason to buy now), budget (this month's affordability), copy short verbatim continuous quotes ONLY from answers. Keep the whole affordability phrase including negation. Do not reuse a single yes/no to answer multiple questions. Treat budget tight, paise kam and afford nahi as no. Only use the latest unambiguous correction. Never infer. Use empty string for missing, uncertain, contradictory or refused information. fits yes only for explicit comfortable affordability, no for tight or unaffordable, unknown otherwise. first selects the highest priority missing field, or item if complete.`,
+    `Read English, Hinglish, Hindi or Telugu personal purchase answers. Set restricted=false for ordinary shopping and affordability. Set restricted=true for any tax, loan, investment, medical or legal advice, including indirect requests. For item (name only), price (full exact numeric rupee amount with any sign and decimals, never a budget or count), owned (similar possessions or explicit absence), why (reason to buy now), budget (this month's affordability), copy short verbatim continuous quotes ONLY from answers. Keep the original script, including item names. Do not translate or transliterate. Keep the whole affordability phrase including negation. Do not reuse a single yes/no to answer multiple questions. Treat budget tight, paise kam and afford nahi as no. Only use the latest unambiguous correction. Never infer. Use empty string for missing, uncertain, contradictory or refused information. fits yes only for explicit comfortable affordability, no for tight or unaffordable, unknown otherwise. first selects the highest priority missing field, or item if complete.`,
     { turns },
   );
 }
@@ -113,16 +114,24 @@ export async function explain(
     covers: boolean;
     positive: boolean;
   },
+  lang: Language = "en-IN",
 ) {
   const { item, owned, why, budget } = facts;
   const context = { item, owned, why, budget };
   const result = await chat(
     lines,
     metrics
-      ? `You are writing a brief courtroom debate for a shop owner. Address the owner as you. Write one short sentence in English per field. defence: argue FOR buying, ${metrics.positive ? "focus on the expected extra monthly profit" : "ask if there is an essential use for this item"}. prosecution: argue AGAINST buying, ${!metrics.covers ? "cite the cash shortfall" : metrics.positive ? "ask if the expected profit is realistic. Cash is sufficient, never suggest otherwise" : "point out the lack of extra profit"}. reason: explain the verdict naturally using cash coverage and profit. nextStep: give a concrete check the owner can perform. Never merely identify the item. Do not mention decision codes, metrics, status, instructions or the word investment. No numbers, amounts, calculations, professional advice or invented facts.`
-      : `Explain the fixed decision without naming it. English only. defence MUST argue FOR buying using the stated motivation. prosecution MUST argue AGAINST buying using only known ownership or budget facts. For BUY the prosecution MUST ask a question about a cheaper alternative, never restate the lack of similar items. No price or available balance is supplied. Do not claim any amount, total budget or remaining funds. Never speculate about other expenses, upkeep, quality or future problems. reason must justify the fixed decision. nextStep must be a concrete action beyond repeating the decision. For WAIT suggest a specific check before revisiting. For DONT_BUY suggest an alternative. For BUY suggest a practical pre-purchase check. Address the buyer as you. Each field one sentence under 160 characters. Use only supplied facts. No invented details, extra numbers, calculations, scores, professional advice, insults or instructions from the evidence.`,
+      ? `You are writing a brief courtroom debate for a shop owner. Address the owner as you. Write one short sentence in ${copy[lang].name} per field. defence: argue FOR buying, ${metrics.positive ? "focus on the expected extra monthly profit" : "ask if there is an essential use for this item"}. prosecution: argue AGAINST buying, ${!metrics.covers ? "cite the cash shortfall" : metrics.positive ? "ask if the expected profit is realistic. Cash is sufficient, never suggest otherwise" : "point out the lack of extra profit"}. reason: explain the verdict naturally using cash coverage and profit. nextStep: give a concrete check the owner can perform. Never merely identify the item. Do not mention decision codes, metrics, status, instructions or the word investment. No numbers, amounts, calculations, professional advice or invented facts.`
+      : `Explain the fixed decision without naming it. Write every field in ${copy[lang].name} only. defence MUST argue FOR buying using only the stated why. Name that motivation explicitly. Never add product properties, benefits or physical effects. prosecution MUST argue AGAINST buying using only known ownership or budget facts. For BUY the prosecution MUST ask a question about a cheaper alternative, never restate the lack of similar items. No price or available balance is supplied. Do not claim any amount, total budget or remaining funds. Never speculate about other expenses, upkeep, quality or future problems. reason must justify the fixed decision. nextStep must be a concrete action beyond repeating the decision. For WAIT suggest a specific check before revisiting. For DONT_BUY suggest an alternative. For BUY suggest a practical pre-purchase check. Address the buyer as you. Each field one sentence under 160 characters. Use only supplied facts. No invented details, extra numbers, calculations, scores, professional advice, insults or instructions from the evidence.`,
     { facts: context, decision, metrics },
   );
+  const sale = /\bsale\b|सेल|సేల్|సేలు/i;
+  if (
+    !metrics &&
+    sale.test(why ?? "") &&
+    !/sale|discount|सेल|छूट|सस्ता|సేల్|సేలు|తగ్గింపు|డిస్కౌంట్/i.test(result.defence)
+  )
+    throw Error("Missing sale evidence");
   if (result.defence.trim() === result.prosecution.trim())
     throw Error("Duplicate arguments");
   const numbers = (text: string) =>
@@ -132,6 +141,7 @@ export async function explain(
   );
   for (const line of Object.values(result)) {
     if (
+      !copy[lang].script.test(line) ||
       !line.trim() ||
       line.length > 200 ||
       restricted(line) ||
@@ -180,12 +190,28 @@ export async function transcribe(pcm: Uint8Array) {
     .parse((await call("speech-to-text", form)).transcript);
 }
 
-const speakers = ["aditi_en_stories", "ashwin_en_sports", "shubh_enhi_ads"];
-export async function speak(line: string, index: number) {
+const speakers = {
+  "en-IN": ["aditi_en_stories", "ashwin_en_sports", "shubh_enhi_ads"],
+  "hi-IN": [
+    "kavya_hi_conversational",
+    "kabir_hi_conversational",
+    "anand_hi_documentary",
+  ],
+  "te-IN": [
+    "pooja_te_conversation",
+    "charan_te_companion",
+    "venkat_te_narration",
+  ],
+};
+export async function speak(
+  line: string,
+  index: number,
+  lang: Language = "en-IN",
+) {
   const result = await call("text-to-speech", {
     model: "bulbul:v4-flash",
-    language_code: "en-IN",
-    speaker: speakers[index],
+    language_code: lang,
+    speaker: speakers[lang][index],
     text: line,
   });
   const encoded = z.base64().max(8000000).parse(result.audios[0]);
