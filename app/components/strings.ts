@@ -6,6 +6,7 @@ export const languages = {
   "te-IN": "తెలుగు",
 };
 const strings = {
+  transcript: ["Read the arguments", "दलीलें पढ़ें", "వాదనలు చదవండి"],
   personal: ["Personal Court", "निजी अदालत", "వ్యక్తిగత కోర్టు"],
   business: ["Business Court", "कारोबार की अदालत", "వ్యాపార కోర్టు"],
   personalQ: [

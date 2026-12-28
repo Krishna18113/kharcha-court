@@ -127,6 +127,33 @@ test("tight budget excludes BUY and speech failure preserves text", async () => 
     (await send(JSON.stringify({ action: "speak", id: result.id, index: 0 })))
       .status,
   ).toBe(502);
+  expect(result.opening).toContain("₹500");
+  const wav = Buffer.alloc(46);
+  wav.write("RIFF");
+  wav.write("WAVE", 8);
+  const speech = vi.fn(async (_url: string, init: RequestInit) => {
+    const { text, speaker } = JSON.parse(String(init.body));
+    expect(text && speaker).toBeTruthy();
+    return Response.json({ audios: [wav.toString("base64")] });
+  });
+  vi.stubGlobal("fetch", speech);
+  for (const index of [3, 0, 1, 2]) {
+    expect(
+      (await send(JSON.stringify({ action: "speak", id: result.id, index })))
+        .status,
+    ).toBe(200);
+  }
+  const turns = speech.mock.calls.map(([, init]) =>
+    JSON.parse(String(init.body)),
+  );
+  expect(turns.map((t) => t.text)).toEqual([
+    result.opening,
+    "Needed for work.",
+    "Little room.",
+    result.label + ". Budget tight. Wait.",
+  ]);
+  expect(turns[0].speaker).toBe(turns[3].speaker);
+  expect(new Set(turns.map((t) => t.speaker)).size).toBe(3);
   expect((await submit("again", result.id)).status).toBe(409);
 });
 
