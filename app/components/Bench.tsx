@@ -1,3 +1,5 @@
+import { Actor } from "./Actor";
+import type { RefObject } from "react";
 const positions = ["85%", "15%", "50%"];
 export function Portrait({ role }: { role: number }) {
   return (
@@ -9,7 +11,15 @@ export function Portrait({ role }: { role: number }) {
   );
 }
 
-export function Bench({ role, caption }: { role?: number; caption?: string }) {
+export function Bench({
+  role,
+  caption,
+  player,
+}: {
+  role?: number;
+  caption?: string;
+  player?: RefObject<HTMLAudioElement | null>;
+}) {
   const focus = role === undefined ? undefined : positions[role];
   return (
     <div
@@ -21,7 +31,10 @@ export function Bench({ role, caption }: { role?: number; caption?: string }) {
           : undefined,
       }}
     >
-      {caption && <strong style={{ left: focus }}>{caption}</strong>}
+      {player && role !== undefined && <Actor role={role} player={player} />}
+      {caption && (
+        <strong style={{ left: player ? "50%" : focus }}>{caption}</strong>
+      )}
     </div>
   );
 }

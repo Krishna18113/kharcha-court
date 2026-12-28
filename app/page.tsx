@@ -199,6 +199,10 @@ export default function Home() {
     setPlaying(false);
   }
   async function play(index = 3, token = ++sequence.current) {
+    if (index === 3)
+      document
+        .querySelector(".case .courtScene")
+        ?.scrollIntoView({ block: "start" });
     setTurn(index);
     setPlaying(true);
     setHeard(true);
@@ -438,7 +442,11 @@ export default function Home() {
               {result.defence && (
                 <>
                   <h2>{t("hearing")}</h2>
-                  <Bench role={turn === 3 ? 2 : turn} caption={roles[turn]} />
+                  <Bench
+                    player={speaker === turn ? player : undefined}
+                    role={turn === 3 ? 2 : turn}
+                    caption={roles[turn]}
+                  />
                   <div className="hearingScript">
                     <small>
                       {[3, 0, 1, 2].indexOf(turn) + 1} / 4 · {roles[turn]}

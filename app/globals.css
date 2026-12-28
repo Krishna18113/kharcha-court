@@ -539,3 +539,13 @@ dd {
   border-color: #ffcf76;
   color: #ffcf76;
 }
+.actor,
+.actor > div {
+  position: absolute;
+  inset: 0;
+  background-size: 300% 300%;
+  background-repeat: no-repeat;
+}
+.actor {
+  inset: -1% -1% -24%;
+}
