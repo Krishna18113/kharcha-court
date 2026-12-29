@@ -45,6 +45,7 @@ type Result = {
   paybackNote?: string | null;
   reason?: string;
   nextStep?: string;
+  opening?: string;
   defence?: string;
   prosecution?: string;
   score?: number;
@@ -84,6 +85,7 @@ export default function Home() {
   const lang = choice ?? initial;
   const [storageFailed, setStorageFailed] = useState(false);
   const [retry, setRetry] = useState(false);
+  const [failedTurn, setFailedTurn] = useState<number | null>(null);
   const [heard, setHeard] = useState(false);
   const t = translator(lang);
   const business = mode === "business";
@@ -98,6 +100,7 @@ export default function Home() {
   const [started, setStarted] = useState(false);
   const [evidence, setEvidence] = useState<string[]>([]);
   const [seconds, setSeconds] = useState(0);
+  const [turn, setTurn] = useState(3);
   const [speaker, setSpeaker] = useState(-1);
   const [draft, setDraft] = useState("");
   const [result, setResult] = useState<Result>();
@@ -196,7 +199,13 @@ export default function Home() {
     player.current = null;
     setPlaying(false);
   }
-  async function play(index = 0, token = ++sequence.current) {
+  async function play(index = 3, token = ++sequence.current) {
+    if (index === 3 || failedTurn === index)
+      document
+        .querySelector(".case .courtScene")
+        ?.scrollIntoView({ block: "start" });
+    setFailedTurn(null);
+    setTurn(index);
     setPlaying(true);
     setHeard(true);
     setError("");
@@ -213,12 +222,14 @@ export default function Home() {
         if (index === 2) silence();
         else {
           setSpeaker(-1);
-          void play(index + 1, token);
+          void play(index === 3 ? 0 : index + 1, token);
         }
       };
       clip.onerror = () => {
         if (alive.current && token === sequence.current) {
           silence();
+          delete cache.current[index];
+          setFailedTurn(index);
           setError(t("playFail"));
         }
       };
@@ -229,6 +240,7 @@ export default function Home() {
     } catch (e) {
       if (alive.current && token === sequence.current) {
         silence();
+        setFailedTurn(index);
         setError(failure(e, "playFail"));
       }
     }
@@ -248,6 +260,8 @@ export default function Home() {
     silence();
     cache.current = [];
     setRetry(false);
+    setTurn(3);
+    setFailedTurn(null);
     setHeard(false);
     setStarted(!home);
     window.scrollTo(0, 0);
@@ -256,7 +270,7 @@ export default function Home() {
     setDraft("");
     setError("");
   }
-  const roles = [t("defence"), t("prosecution"), t("judge")];
+  const roles = [t("defence"), t("prosecution"), t("judge"), t("judge")];
   const period =
     result?.paybackStatus === "available"
       ? months(result.paybackMonths, t)
@@ -434,18 +448,52 @@ export default function Home() {
               {result.defence && (
                 <>
                   <h2>{t("hearing")}</h2>
-                  {[result.defence, result.prosecution].map((line, i) => (
-                    <div
-                      key={i}
-                      className={"row " + (speaker === i ? "active" : "")}
-                    >
-                      <Portrait role={i} />
-                      <div>
-                        <small>{roles[i]}</small>
-                        <p>{line}</p>
-                      </div>
+                  <Bench
+                    player={speaker === turn ? player : undefined}
+                    role={turn === 3 ? 2 : turn}
+                    caption={roles[turn]}
+                  />
+                  <div className="hearingScript">
+                    <small>
+                      {[3, 0, 1, 2].indexOf(turn) + 1} / 4 · {roles[turn]}
+                    </small>
+                    <p aria-live="polite">
+                      {
+                        [
+                          result.defence,
+                          result.prosecution,
+                          [result.label, result.reason, result.nextStep].join(
+                            " ",
+                          ),
+                          result.opening,
+                        ][turn]
+                      }
+                    </p>
+                    <div className="turns">
+                      {[3, 0, 1, 2].map((i) => (
+                        <button
+                          key={i}
+                          aria-pressed={turn === i}
+                          onClick={() => {
+                            silence();
+                            setTurn(i);
+                          }}
+                        >
+                          {i === 2 ? t("verdict") : roles[i]}
+                        </button>
+                      ))}
                     </div>
-                  ))}
+                  </div>
+                  {failedTurn !== null && (
+                    <button
+                      className="primary"
+                      disabled={muted}
+                      onClick={() => void play(failedTurn)}
+                    >
+                      {t("retry")} ·{" "}
+                      {failedTurn === 2 ? t("verdict") : roles[failedTurn]}
+                    </button>
+                  )}
                   <button
                     disabled={muted}
                     onClick={() => (playing ? silence() : play())}
@@ -461,6 +509,16 @@ export default function Home() {
                   >
                     {t(muted ? "unmute" : "mute")}
                   </button>
+                  <details>
+                    <summary>{t("transcript")}</summary>
+                    {[result.opening, result.defence, result.prosecution].map(
+                      (line, i) => (
+                        <p key={i}>
+                          <strong>{roles[[3, 0, 1][i]]}</strong> · {line}
+                        </p>
+                      ),
+                    )}
+                  </details>
                 </>
               )}
               <section className="ruling" aria-live="polite">

@@ -31,7 +31,7 @@ const hearing = z.strictObject({
     )
     .max(2),
   asked: z.array(z.array(z.enum(fields))).max(2),
-  lines: z.array(z.string().max(500)).length(3).optional(),
+  lines: z.array(z.string().max(500)).min(3).max(4).optional(),
   expires: z.int(),
 });
 type Hearing = z.infer<typeof hearing>;
@@ -46,7 +46,7 @@ const input = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("speak"),
     id: z.uuid(),
-    index: z.int().min(0).max(2),
+    index: z.int().min(0).max(3),
   }),
 ]);
 const reply = (body: object, status = 200) =>
@@ -139,7 +139,9 @@ export async function POST(request: Request) {
       const line = h.lines?.[body.index];
       if (!line)
         return error("No speech available. Read the text instead.", 400);
-      return reply({ audio: await speak(line, body.index, h.language) });
+      return reply({
+        audio: await speak(line, body.index === 3 ? 2 : body.index, h.language),
+      });
     }
     if (h.lines || h.turns.length >= 3) return error("Start a new case.", 409);
     const lang = h.language ?? body.language ?? "en-IN";
@@ -237,6 +239,12 @@ export async function POST(request: Request) {
         : undefined,
       lang,
     );
+    const amount = (costPaise / 100).toLocaleString("en-IN");
+    const opening = {
+      "en-IN": `Court is in session. Should this purchase of ₹${amount} go ahead? Defence, you may begin.`,
+      "hi-IN": `अदालत की कार्यवाही शुरू होती है। क्या ${amount} रुपये की खरीद सही है? बचाव पक्ष अपनी बात रखे।`,
+      "te-IN": `విచారణ ప్రారంభమైంది. ${amount} రూపాయల కొనుగోలు సమంజసమేనా? రక్షణ పక్షం వాదన వినిపించండి.`,
+    }[lang];
     const result = verdict.parse({ decision, reason, nextStep });
     return await finish(
       {
@@ -244,6 +252,7 @@ export async function POST(request: Request) {
         ...result,
         label: local.labels[result.decision],
         ...extra,
+        opening,
         defence,
         prosecution,
         score,
@@ -254,6 +263,7 @@ export async function POST(request: Request) {
           defence,
           prosecution,
           local.labels[result.decision] + ". " + reason + " " + nextStep,
+          opening,
         ],
       },
     );

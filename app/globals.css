@@ -453,3 +453,99 @@ dd {
     font-size: min(4.45vw, 60px);
   }
 }
+.courtScene,
+.courtPortrait {
+  background: #2a1711 url(/hearing.webp) center 38% / cover no-repeat;
+}
+.courtScene {
+  position: relative;
+  aspect-ratio: 1.85;
+  width: 100%;
+  border-radius: 16px;
+  box-shadow:
+    0 10px 28px #38180b24,
+    inset 0 0 0 1px #bc9156;
+  overflow: hidden;
+}
+.landing .courtScene {
+  max-width: 580px;
+  margin: auto;
+  aspect-ratio: 1.65;
+}
+@media (min-width: 880px) {
+  .landing .courtScene {
+    order: 2;
+    aspect-ratio: 1.35;
+  }
+}
+.courtScene strong {
+  position: absolute;
+  bottom: 7%;
+  transform: translateX(-50%);
+  background: #29140fee;
+  color: #ffe3a4;
+  padding: 5px 8px;
+  border: 1px solid #d3a66d;
+  border-radius: 4px;
+  font: 600 12px Georgia;
+  max-width: 30%;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.courtPortrait {
+  display: block;
+  flex: none;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background-size: 520% auto;
+}
+.hearingScript {
+  background: #301913;
+  color: #fff4dd;
+  padding: 16px;
+  border-radius: 0 0 14px 14px;
+  text-align: left;
+}
+.hearingScript p {
+  color: inherit;
+  font: 19px/1.45 Georgia;
+  margin: 10px 0;
+}
+.hearingScript small {
+  color: #edcb94;
+}
+.case .courtScene {
+  border-radius: 14px 14px 0 0;
+}
+.turns {
+  display: flex;
+  gap: 5px;
+  margin-top: 14px;
+}
+.turns button {
+  flex: 1;
+  font-size: 12px;
+  color: inherit;
+  background: none;
+  border: none;
+  border-top: 3px solid #82604d;
+  border-radius: 0;
+  padding: 8px 1px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.turns button[aria-pressed="true"] {
+  border-color: #ffcf76;
+  color: #ffcf76;
+}
+.actor,
+.actor > div {
+  position: absolute;
+  inset: 0;
+  background-size: 300% 300%;
+  background-repeat: no-repeat;
+}
+.actor {
+  inset: -1% -1% -24%;
+}

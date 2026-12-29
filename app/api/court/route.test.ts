@@ -127,6 +127,33 @@ test("tight budget excludes BUY and speech failure preserves text", async () => 
     (await send(JSON.stringify({ action: "speak", id: result.id, index: 0 })))
       .status,
   ).toBe(502);
+  expect(result.opening).toContain("₹500");
+  const wav = Buffer.alloc(46);
+  wav.write("RIFF");
+  wav.write("WAVE", 8);
+  const speech = vi.fn(async (_url: string, init: RequestInit) => {
+    const { text, speaker } = JSON.parse(String(init.body));
+    expect(text && speaker).toBeTruthy();
+    return Response.json({ audios: [wav.toString("base64")] });
+  });
+  vi.stubGlobal("fetch", speech);
+  for (const index of [3, 0, 1, 2]) {
+    expect(
+      (await send(JSON.stringify({ action: "speak", id: result.id, index })))
+        .status,
+    ).toBe(200);
+  }
+  const turns = speech.mock.calls.map(([, init]) =>
+    JSON.parse(String(init.body)),
+  );
+  expect(turns.map((t) => t.text)).toEqual([
+    result.opening,
+    "Needed for work.",
+    "Little room.",
+    result.label + ". Budget tight. Wait.",
+  ]);
+  expect(turns[0].speaker).toBe(turns[3].speaker);
+  expect(new Set(turns.map((t) => t.speaker)).size).toBe(3);
   expect((await submit("again", result.id)).status).toBe(409);
 });
 
@@ -316,4 +343,37 @@ test("Marketplace uses writable credentials and separates deployment keys", asyn
       }),
     );
   }
+});
+
+test("Redis recovers from a connect failure and a transient playback outage", async () => {
+  const { admit, claim } = await import("./store");
+  vi.stubEnv("KV_REST_API_URL", "https://store.invalid");
+  vi.stubEnv("KV_REST_API_TOKEN", "offline");
+  const mock = vi
+    .fn()
+    .mockRejectedValueOnce(
+      new TypeError("fetch failed", { cause: { code: "EAI_AGAIN" } }),
+    )
+    .mockResolvedValueOnce(Response.json({ result: 1 }))
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(Response.json({ result: "line" }));
+  vi.stubGlobal("fetch", mock);
+  expect(await admit()).toBe(true);
+  expect(await claim("case", false)).toBe("line");
+  expect(mock).toHaveBeenCalledTimes(4);
+});
+
+test("Redis never repeats a possibly consumed turn and reuses its quota receipt", async () => {
+  const { admit, claim, StoreError } = await import("./store");
+  vi.stubEnv("KV_REST_API_URL", "https://store.invalid");
+  vi.stubEnv("KV_REST_API_TOKEN", "offline");
+  const mock = vi
+    .fn()
+    .mockRejectedValue(new DOMException("timeout", "TimeoutError"));
+  vi.stubGlobal("fetch", mock);
+  await expect(claim("case")).rejects.toBeInstanceOf(StoreError);
+  await expect(admit()).rejects.toBeInstanceOf(StoreError);
+  expect(mock).toHaveBeenCalledTimes(3);
+  expect(mock.mock.calls[1][1].body).toEqual(mock.mock.calls[2][1].body);
+  expect(JSON.parse(mock.mock.calls[1][1].body)[0]).toBe("EVAL");
 });
