@@ -344,3 +344,36 @@ test("Marketplace uses writable credentials and separates deployment keys", asyn
     );
   }
 });
+
+test("Redis recovers from a connect failure and a transient playback outage", async () => {
+  const { admit, claim } = await import("./store");
+  vi.stubEnv("KV_REST_API_URL", "https://store.invalid");
+  vi.stubEnv("KV_REST_API_TOKEN", "offline");
+  const mock = vi
+    .fn()
+    .mockRejectedValueOnce(
+      new TypeError("fetch failed", { cause: { code: "EAI_AGAIN" } }),
+    )
+    .mockResolvedValueOnce(Response.json({ result: 1 }))
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(Response.json({ result: "line" }));
+  vi.stubGlobal("fetch", mock);
+  expect(await admit()).toBe(true);
+  expect(await claim("case", false)).toBe("line");
+  expect(mock).toHaveBeenCalledTimes(4);
+});
+
+test("Redis never repeats a possibly consumed turn and reuses its quota receipt", async () => {
+  const { admit, claim, StoreError } = await import("./store");
+  vi.stubEnv("KV_REST_API_URL", "https://store.invalid");
+  vi.stubEnv("KV_REST_API_TOKEN", "offline");
+  const mock = vi
+    .fn()
+    .mockRejectedValue(new DOMException("timeout", "TimeoutError"));
+  vi.stubGlobal("fetch", mock);
+  await expect(claim("case")).rejects.toBeInstanceOf(StoreError);
+  await expect(admit()).rejects.toBeInstanceOf(StoreError);
+  expect(mock).toHaveBeenCalledTimes(3);
+  expect(mock.mock.calls[1][1].body).toEqual(mock.mock.calls[2][1].body);
+  expect(JSON.parse(mock.mock.calls[1][1].body)[0]).toBe("EVAL");
+});

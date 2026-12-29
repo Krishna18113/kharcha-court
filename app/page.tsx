@@ -85,6 +85,7 @@ export default function Home() {
   const lang = choice ?? initial;
   const [storageFailed, setStorageFailed] = useState(false);
   const [retry, setRetry] = useState(false);
+  const [failedTurn, setFailedTurn] = useState<number | null>(null);
   const [heard, setHeard] = useState(false);
   const t = translator(lang);
   const business = mode === "business";
@@ -199,10 +200,11 @@ export default function Home() {
     setPlaying(false);
   }
   async function play(index = 3, token = ++sequence.current) {
-    if (index === 3)
+    if (index === 3 || failedTurn === index)
       document
         .querySelector(".case .courtScene")
         ?.scrollIntoView({ block: "start" });
+    setFailedTurn(null);
     setTurn(index);
     setPlaying(true);
     setHeard(true);
@@ -226,6 +228,8 @@ export default function Home() {
       clip.onerror = () => {
         if (alive.current && token === sequence.current) {
           silence();
+          delete cache.current[index];
+          setFailedTurn(index);
           setError(t("playFail"));
         }
       };
@@ -236,6 +240,7 @@ export default function Home() {
     } catch (e) {
       if (alive.current && token === sequence.current) {
         silence();
+        setFailedTurn(index);
         setError(failure(e, "playFail"));
       }
     }
@@ -256,6 +261,7 @@ export default function Home() {
     cache.current = [];
     setRetry(false);
     setTurn(3);
+    setFailedTurn(null);
     setHeard(false);
     setStarted(!home);
     window.scrollTo(0, 0);
@@ -478,6 +484,16 @@ export default function Home() {
                       ))}
                     </div>
                   </div>
+                  {failedTurn !== null && (
+                    <button
+                      className="primary"
+                      disabled={muted}
+                      onClick={() => void play(failedTurn)}
+                    >
+                      {t("retry")} ·{" "}
+                      {failedTurn === 2 ? t("verdict") : roles[failedTurn]}
+                    </button>
+                  )}
                   <button
                     disabled={muted}
                     onClick={() => (playing ? silence() : play())}
